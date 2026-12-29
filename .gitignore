@@ -110,3 +110,6 @@ bridge/logs/
 
 # Saved games in progress (Saves.java)
 bridge/saves/
+
+# Problem reports from the table (Reports.java)
+bridge/reports/

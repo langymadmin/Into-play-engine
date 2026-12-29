@@ -42,7 +42,13 @@ final class Rewind {
 
     private static final int KEEP = 40;
 
+    /** Each moment's own number. Never a position: the list is trimmed from the
+     *  front while a player is still deciding, and a position would by then
+     *  mean another moment. */
+    private static int nextId = 1;
+
     private static final class Entry {
+        final int id = nextId++;
         final GameSnapshot snapshot;
         final String key;
         /** The stack instances in it — removed from the game on restore if not here. */
@@ -82,7 +88,7 @@ final class Rewind {
         }
     }
 
-    /** The moment asked for (an index into the history), and what to tell everyone. */
+    /** The moment asked for (its id), and what to tell everyone. */
     private static Integer pending;
     private static String pendingSaid;
     /** Someone is waiting for priority right now — the only time going back can start. */
@@ -162,7 +168,7 @@ final class Rewind {
         for (int i = history.size() - 2; i >= 0; i--) {
             Entry e = history.get(i);
             JsonObject o = new JsonObject();
-            o.addProperty("i", i);
+            o.addProperty("i", e.id);
             o.addProperty("turn", e.turn);
             o.addProperty("step", e.step);
             if (e.whose != null) {
@@ -181,19 +187,36 @@ final class Rewind {
 
     /** The moment just before the present one (plain "take that back"), or -1. */
     static synchronized int previous(final Game game) {
-        return game == forGame && history.size() >= 2 ? history.size() - 2 : -1;
+        return game == forGame && history.size() >= 2 ? history.get(history.size() - 2).id : -1;
     }
 
-    static synchronized String labelOf(final int i) {
-        return i >= 0 && i < history.size() ? history.get(i).label() : null;
+    static synchronized String labelOf(final int id) {
+        int i = indexOf(id);
+        return i < 0 ? null : history.get(i).label();
     }
 
-    /** Ask to go back to moment i; the seat waiting for priority is released next. */
-    static synchronized boolean request(final Game game, final int i, final String said) {
+    private static int indexOf(final int id) {
+        for (int i = 0; i < history.size(); i++) {
+            if (history.get(i).id == id) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Nobody could be released to go back: forget it was asked. */
+    static synchronized void cancelRequest() {
+        pending = null;
+        pendingSaid = null;
+    }
+
+    /** Ask to go back to a moment; the seat waiting for priority is released next. */
+    static synchronized boolean request(final Game game, final int id, final String said) {
+        int i = indexOf(id);
         if (game != forGame || i < 0 || i >= history.size() - 1) {
             return false;
         }
-        pending = i;
+        pending = id;
         pendingSaid = said;
         return true;
     }
@@ -208,11 +231,12 @@ final class Rewind {
      * the players, or null if it could not be done.
      */
     static synchronized String goToPending(final Game game) {
-        Integer i = pending;
+        Integer id = pending;
         String said = pendingSaid;
         pending = null;
         pendingSaid = null;
-        if (i == null || game != forGame || i >= history.size()) {
+        int i = id == null ? -1 : indexOf(id);
+        if (game != forGame || i < 0) {
             return null;
         }
         Entry target = history.get(i);

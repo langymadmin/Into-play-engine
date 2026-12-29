@@ -84,6 +84,14 @@ final class AppFiles extends SimpleChannelInboundHandler<FullHttpRequest> {
             res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
             root = null;
         }
+        // The pre-game check (v3 ReadySheet): how this engine is running.
+        if ("/health.json".equals(uri)) {
+            res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK,
+                    Unpooled.copiedBuffer(Reports.health().toString(), java.nio.charset.StandardCharsets.UTF_8));
+            res.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json");
+            res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
+            root = null;
+        }
         if (res == null && "/engine.json".equals(uri)) {
             res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK,
                     Unpooled.copiedBuffer("{\"engine\":true}", java.nio.charset.StandardCharsets.UTF_8));

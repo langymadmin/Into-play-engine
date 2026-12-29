@@ -182,6 +182,7 @@ public class BridgeGui extends AbstractGuiGame {
             latest.put(t + ":" + who, s);
         }
         if (sink != null) {
+            Reports.wire(getLocalPlayers() == null || getLocalPlayers().isEmpty() ? "" : getLocalPlayers().iterator().next().getName(), false, s);
             sink.send(s);
         }
     }
@@ -867,6 +868,9 @@ public class BridgeGui extends AbstractGuiGame {
         }
         JsonArray arr = new JsonArray();
         for (CardView c : cards) {
+            if (hidden(c.getId())) {
+                continue;
+            }
             JsonObject j = new JsonObject();
             j.addProperty("id", c.getId());
             j.addProperty("name", c.getName());
@@ -1857,6 +1861,58 @@ public class BridgeGui extends AbstractGuiGame {
         send(o);
     }
 
+    /**
+     * Two real players: is this card in the other one's hand or library (or
+     * exiled face down) right now, and so not this screen's to name?
+     */
+    private boolean hidden(final int cardId) {
+        forge.game.Game game = BridgeMain.currentGame;
+        if (!versus || game == null) {
+            return false;
+        }
+        forge.game.card.Card c = game.findById(cardId);
+        if (c == null || c.getZone() == null) {
+            return false;
+        }
+        ZoneType z = c.getZone().getZoneType();
+        forge.game.player.Player whose = c.getZone().getPlayer();
+        boolean secret = z == ZoneType.Hand || z == ZoneType.Library || (z == ZoneType.Exile && c.isFaceDown());
+        return secret && whose != null && !isMine(whose.getView());
+    }
+
+    private static final java.util.regex.Pattern CARD_ID = java.util.regex.Pattern.compile("\\((\\d+)\\)");
+
+    /**
+     * Forge's own words for what happened name every card ("Swords to
+     * Plowshares (57) : [Library] -> [Hand]"). The ones this player may not
+     * see are "a card". If one is named some other way, the whole line goes:
+     * better a line missing than a card shown.
+     */
+    String redact(final String text) {
+        if (!versus || text == null || BridgeMain.currentGame == null) {
+            return text;
+        }
+        String out = text;
+        java.util.regex.Matcher m = CARD_ID.matcher(text);
+        while (m.find()) {
+            int id;
+            try {
+                id = Integer.parseInt(m.group(1));
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (!hidden(id)) {
+                continue;
+            }
+            String name = BridgeMain.currentGame.findById(id).getName();
+            out = out.replace(name + " (" + id + ")", "a card");
+            if (out.contains(name)) {
+                return "a hidden card";
+            }
+        }
+        return out;
+    }
+
     /** Two real players: this gui speaks for one of them (see BridgeMain.runVersus). */
     private volatile boolean versus;
 
@@ -1941,14 +1997,23 @@ public class BridgeGui extends AbstractGuiGame {
         if (event == null) {
             return;
         }
+        // Forge's own bookkeeping, which no screen shows: not sent at all (it
+        // was most of the traffic to a tablet at the other end of a tunnel).
+        if (event instanceof forge.game.event.GameEventPlayerPriority
+                || event instanceof forge.game.event.GameEventCardStatsChanged
+                || event instanceof forge.game.event.GameEventZone gz && gz.mode() == forge.game.event.EventValueChangeType.ComplexUpdate) {
+            return;
+        }
         JsonObject o = msg("event");
         o.addProperty("kind", event.getClass().getSimpleName());
-        o.addProperty("text", String.valueOf(event));
+        o.addProperty("text", redact(String.valueOf(event)));
         // A card moving: which, whose, from where to where — the screen shows
         // the other player's discards and exiles big (see bridge3 zoneNote).
         if (event instanceof forge.game.event.GameEventCardChangeZone cz && cz.card() != null) {
-            o.addProperty("cardId", cz.card().getId());
-            o.addProperty("name", cz.card().getName());
+            if (!hidden(cz.card().getId())) {
+                o.addProperty("cardId", cz.card().getId());
+                o.addProperty("name", cz.card().getName());
+            }
             if (cz.card().getOwner() != null) {
                 o.addProperty("owner", cz.card().getOwner().getName());
             }

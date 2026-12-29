@@ -894,6 +894,7 @@ public final class BridgeMain {
         if (resume) {
             playOn(game, () -> match.startGame(game, () -> {
                 applyState(game, Saves.STATE.toString());
+                Saves.restoreCommand(game);
                 Saves.resuming = false;
             }), java.util.List.of(guiA, guiB));
         } else {
@@ -1069,6 +1070,9 @@ public final class BridgeMain {
             // to get there, and nothing can go wrong on the way.
             playOn(game, () -> match.startGame(game, () -> {
                 applyState(game, seed);
+                if (resume) {
+                    Saves.restoreCommand(game);
+                }
                 Saves.resuming = false;
                 // applyState clears the command zone along with everything else,
                 // which takes the seal with it. Re-seal, and let the assertion

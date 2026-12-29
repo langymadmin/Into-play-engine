@@ -204,6 +204,7 @@ public final class BridgeServer {
                 return;
             }
         }
+        Rewind.cancelRequest();
     }
 
     /** When a player's screen was last connected (see versusLive). */
@@ -831,9 +832,18 @@ public final class BridgeServer {
             }
             final String t = in.has("t") ? in.get("t").getAsString() : "";
             // The screen's heartbeat, so the tunnel keeps the socket open.
+            // It says when it was sent, and gets that back: the screen's own
+            // measure of how far away the engine is.
             if ("ping".equals(t)) {
+                JsonObject pong = new JsonObject();
+                pong.addProperty("t", "pong");
+                if (in.has("at")) {
+                    pong.add("at", in.get("at"));
+                }
+                ctx.channel().writeAndFlush(new TextWebSocketFrame(pong.toString()));
                 return;
             }
+            Reports.wire(String.valueOf(channelSeat.getOrDefault(ctx.channel(), "")), true, frame.text());
             // The second player joining a waiting versus game.
             if ("join".equals(t)) {
                 // Only with the room's code (typed on the landing page, or in
@@ -986,12 +996,46 @@ public final class BridgeServer {
                 // "Take that back": the game as it was before our last action
                 // (see Rewind). Run on the game's own pool while our seat waits
                 // for priority, as Forge's dev-mode state setup is.
+                // "Hold": this player keeps priority to respond — the pass dial
+                // stops on all their screens, and the other player is told
+                // why nothing is happening.
+                case "hold": {
+                    JsonObject o = new JsonObject();
+                    o.addProperty("t", "hold");
+                    String seat = seatOfGui(g);
+                    o.addProperty("seat", seat == null ? "" : seat);
+                    o.addProperty("on", !in.has("on") || in.get("on").getAsBoolean());
+                    if (seatGuis.isEmpty()) {
+                        g.sendJson(o);
+                    } else {
+                        seatGuis.values().forEach(x -> x.sendJson(o.deepCopy()));
+                    }
+                    break;
+                }
+                // "Something went wrong": everything needed to look into it,
+                // kept on this computer (see Reports).
+                case "report": {
+                    String where = Reports.write(BridgeMain.currentGame, seatOfGui(g), in);
+                    JsonObject o = new JsonObject();
+                    o.addProperty("t", "reported");
+                    o.addProperty("ok", where != null);
+                    o.addProperty("where", where == null ? "" : where);
+                    g.sendJson(o);
+                    break;
+                }
                 // The moments that can be gone back to, for the picker.
                 case "rewindList": {
                     forge.game.Game game = BridgeMain.currentGame;
                     JsonObject o = new JsonObject();
                     o.addProperty("t", "rewindList");
-                    o.add("items", game == null ? new JsonArray() : Rewind.list(game));
+                    JsonArray items = game == null ? new JsonArray() : Rewind.list(game);
+                    items.forEach(it -> {
+                        JsonObject io = it.getAsJsonObject();
+                        if (io.has("undoes")) {
+                            io.addProperty("undoes", g.redact(io.get("undoes").getAsString()));
+                        }
+                    });
+                    o.add("items", items);
                     g.sendJson(o);
                     break;
                 }

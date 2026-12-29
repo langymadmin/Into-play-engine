@@ -74,8 +74,26 @@ final class Saves {
     }
 
     private static void write(final Game game, final JsonObject o) {
-        // A resumed game keeps its save until it writes its own first state.
+        // A resumed game keeps its save until it writes its own first state. A
+        // new one must not: until its first save, "resume" would put the last
+        // game's board under this game's decks.
         savingFor = game;
+        if (!resuming) {
+            try {
+                Files.deleteIfExists(STATE);
+            } catch (java.io.IOException e) {
+                System.out.println("save: " + e);
+            }
+        } else {
+            // What restoreCommand is about to put back, kept through this
+            // rewrite of the file it is in.
+            JsonObject was = setup();
+            for (String k : new String[] {"command", "turn"}) {
+                if (was != null && was.has(k)) {
+                    o.add(k, was.get(k));
+                }
+            }
+        }
         o.addProperty("at", System.currentTimeMillis());
         try {
             Files.createDirectories(DIR);
@@ -105,6 +123,7 @@ final class Saves {
             // The save now says which turn it is, for the offer on the screen.
             JsonObject o = setup();
             if (o != null) {
+                o.add("command", command(game));
                 o.addProperty("turn", game.getPhaseHandler().getTurn());
                 o.addProperty("at", System.currentTimeMillis());
                 Files.writeString(SETUP, o.toString(), StandardCharsets.UTF_8);
@@ -112,6 +131,73 @@ final class Saves {
         } catch (java.io.IOException | RuntimeException e) {
             // Saving is a convenience: never the game's problem.
             System.out.println("save: snapshot failed: " + e);
+        }
+    }
+
+    /** What Forge's state text leaves out of a Commander game: how often each
+     *  commander was cast (the tax) and the damage it has dealt to whom. */
+    private static JsonObject command(final Game game) {
+        JsonObject all = new JsonObject();
+        for (forge.game.player.Player p : game.getPlayers()) {
+            JsonObject casts = new JsonObject();
+            for (forge.game.card.Card c : p.getCommanders()) {
+                casts.addProperty(c.getName(), p.getCommanderCast(c));
+            }
+            JsonObject damage = new JsonObject();
+            for (java.util.Map.Entry<forge.game.card.Card, Integer> e : p.getCommanderDamage()) {
+                damage.addProperty(e.getKey().getOwner().getName() + "|" + e.getKey().getName(), e.getValue());
+            }
+            JsonObject o = new JsonObject();
+            o.add("casts", casts);
+            o.add("damage", damage);
+            all.add(p.getName(), o);
+        }
+        return all;
+    }
+
+    /** After the state is applied: the commanders' tax and damage, put back. */
+    static synchronized void restoreCommand(final Game game) {
+        // The state sets the turn without telling the view: the screens said
+        // "turn 1" until the next one.
+        game.updateTurnForView();
+        game.updatePhaseForView();
+        game.updatePlayerTurnForView();
+        JsonObject s = setup();
+        JsonObject all = s == null ? null : s.getAsJsonObject("command");
+        if (all == null) {
+            return;
+        }
+        for (forge.game.player.Player p : game.getPlayers()) {
+            JsonObject o = all.getAsJsonObject(p.getName());
+            if (o == null) {
+                continue;
+            }
+            JsonObject casts = o.getAsJsonObject("casts");
+            JsonObject damage = o.getAsJsonObject("damage");
+            for (forge.game.card.Card c : p.getCommanders()) {
+                int n = casts.has(c.getName()) ? casts.get(c.getName()).getAsInt() : 0;
+                for (int i = p.getCommanderCast(c); i < n; i++) {
+                    p.incCommanderCast(c);
+                }
+            }
+            for (forge.game.player.Player from : game.getPlayers()) {
+                for (forge.game.card.Card c : from.getCommanders()) {
+                    String k = from.getName() + "|" + c.getName();
+                    if (damage.has(k)) {
+                        p.addCommanderDamage(c, damage.get(k).getAsInt());
+                    }
+                }
+            }
+            // The screen reads the damage from the view, whose updater Forge
+            // keeps to itself.
+            try {
+                java.lang.reflect.Method m = forge.game.player.PlayerView.class
+                        .getDeclaredMethod("updateCommanderDamage", forge.game.player.Player.class);
+                m.setAccessible(true);
+                m.invoke(p.getView(), p);
+            } catch (ReflectiveOperationException e) {
+                System.out.println("save: commander damage is right but not shown: " + e);
+            }
         }
     }
 
