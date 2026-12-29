@@ -451,7 +451,7 @@ public final class BridgeMain {
         CardStorageReader tokenReader = new CardStorageReader(
                 res + "/tokenscripts", CardStorageReader.ProgressObserver.emptyObserver, false);
         new StaticData(reader, tokenReader, null, null, res + "/editions", noCustom.toString(),
-                res + "/blockdata", "", "LatestCoreExp", true, false, false, false);
+                res + "/blockdata", "", "LatestCoreExp", true, false, false);
         // TypeLists.txt, and this is the most expensive omission in the whole
         // bootstrap because it fails silently and looks like something else.
         // Without it CardType.Constant.LAND_TYPES and friends are empty, so

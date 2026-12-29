@@ -69,7 +69,11 @@ function pass() {
   if (seat) send({ t: "ok", player: seat });
 }
 
-ws.addEventListener("open", () => log("connected to", url));
+ws.addEventListener("open", () => {
+  log("connected to", url);
+  // The engine waits for a deck: nothing is dealt on connecting.
+  ws.send(JSON.stringify({ t: "start", first: "me", deckName: "test", deck: [{ name: "Mountain", count: 24 }, { name: "Lightning Bolt", count: 36 }] }));
+});
 ws.addEventListener("error", (e) => log("socket error:", e.message || e));
 ws.addEventListener("close", () => log("closed"));
 
@@ -272,6 +276,10 @@ ws.addEventListener("message", (ev) => {
       const who = m.player ? { player: m.player } : {};
       if (!seat && m.player) seat = m.player;
       const mine = m.player === seat;
+
+      // Asked for a target: the targets are named in the next message, and the
+      // only enabled button until then is Cancel.
+      if (mine && step === "target") break;
 
       // Confirm the targets. One press, then on to paying.
       if (mine && step === "okTarget" && m.okEnabled !== false) {

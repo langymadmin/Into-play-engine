@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import forge.LobbyPlayer;
 import forge.deck.CardPool;
 import forge.gamemodes.match.AbstractGuiGame;
+import forge.gamemodes.match.Selection;
 import forge.game.GameEntityView;
 import forge.game.GameState;
 import forge.game.card.CardView;
@@ -560,6 +561,8 @@ public class BridgeGui extends AbstractGuiGame {
                 if (src != null && src.getCurrentState() != null) {
                     j.addProperty("types", src.getCurrentState().getType().toString());
                 }
+                // The entry's own number: its card's can be on the battlefield too.
+                j.addProperty("sid", si.getId());
                 j.addProperty("text", si.getText());
                 j.addProperty("ability", si.isAbility());
                 j.addProperty("trigger", si.isTrigger());
@@ -811,15 +814,6 @@ public class BridgeGui extends AbstractGuiGame {
             o.addProperty("cardId", card.getId());
         }
         send(o);
-
-        // Now that the engine is parked, it is safe to say what it is waiting
-        // to be pointed at.
-        JsonObject targeting = pendingTargeting;
-        if (targeting != null) {
-            pendingTargeting = null;
-            addValidTargets(targeting, playerView);
-            send(targeting);
-        }
     }
 
     @Override
@@ -883,7 +877,6 @@ public class BridgeGui extends AbstractGuiGame {
         }
     }
 
-    @Override
     public void updateRevealedCards(final TrackableCollection<CardView> collection) {
         updateCards(collection);
     }
@@ -894,48 +887,124 @@ public class BridgeGui extends AbstractGuiGame {
     }
 
     /**
-     * The engine is waiting to be pointed at something.
+     * What the prompt marks. Forge says all of it at once, each time any of it
+     * changes: what may be picked, what is picked, and what the player could do
+     * something with. The screens hear about each part when it changes, as
+     * "targeting"/"targetingDone", "highlight" and "playable".
      *
-     * <p>This is the message the whole fork exists to make possible. Forge sends
-     * the cards it will accept; the bridge adds {@code offTable}, because what
-     * the player actually wants to aim at is usually not in that list — it is on
-     * the table, in front of someone else, and the engine has never heard of it.
+     * <p>"targeting" is the message the whole fork exists to make possible.
+     * Forge sends the cards it will accept; the bridge adds {@code offTable},
+     * because what the player actually wants to aim at is usually not in that
+     * list — it is on the table, in front of someone else, and the engine has
+     * never heard of it.
      */
     @Override
-    public void setSelectables(final Iterable<CardView> cards, final int min, final int max) {
-        super.setSelectables(cards, min, max);
-        JsonObject o = msg("targeting");
-        // Held, not sent. Forge calls this from the InputSelectTargets
-        // CONSTRUCTOR, which runs before showAndWait() puts the input on the
-        // queue — so a client fast enough to answer the announcement finds
-        // nothing listening and the declaration is dropped. It only showed up
-        // once the opponent stopped taking turns and the reply got quicker,
-        // which is the worst kind of race: latent, and timing-dependent.
-        //
-        // showPromptMessage is the honest moment. setInput() pushes the input
-        // and then calls showMessage(), so by the time a prompt goes out the
-        // engine really is parked and ready to be answered.
-        o.addProperty("min", min);
-        o.addProperty("max", max);
-        o.addProperty("offTable", true);
-        JsonArray arr = new JsonArray();
-        if (cards != null) {
-            for (CardView c : cards) {
+    public void setSelection(final Selection next) {
+        final Selection prev = getSelection();
+        super.setSelection(next);
+
+        // The cards Forge would light up on its own desktop: castable spells,
+        // playable lands, abilities, legal attackers. "What can I do?" is
+        // answered by the table, not by trying.
+        if (!prev.actionable().equals(next.actionable())) {
+            JsonObject o = msg("playable");
+            JsonArray ids = new JsonArray();
+            next.actionable().stream().map(CardView::getId).distinct().forEach(ids::add);
+            o.add("ids", ids);
+            send(o);
+        }
+
+        // Asking for a target counts even when nothing the engine knows will do
+        // (max says how many it wants): that is a creature on their side of a
+        // paper table, and exactly when "their card" has to be offered.
+        boolean was = asks(prev);
+        boolean is = asks(next);
+        if (is && (!prev.cards().equals(next.cards()) || !prev.targets().equals(next.targets())
+                || prev.min() != next.min() || prev.max() != next.max())) {
+            JsonObject o = msg("targeting");
+            o.addProperty("min", next.min());
+            o.addProperty("max", next.max());
+            o.addProperty("offTable", true);
+            JsonArray arr = new JsonArray();
+            for (CardView c : next.cards()) {
                 JsonObject j = new JsonObject();
                 j.addProperty("id", c.getId());
                 j.addProperty("name", c.getName());
                 arr.add(j);
             }
+            o.add("cards", arr);
+            // Spells and abilities on the stack, to be tapped there.
+            JsonArray stack = new JsonArray();
+            for (forge.trackable.TrackableObject t : next.targets()) {
+                if (t instanceof forge.game.spellability.StackItemView si) {
+                    stack.add(si.getId());
+                }
+            }
+            o.add("stack", stack);
+            // Forge marks once the input is on the queue and has shown its
+            // prompt, so whoever answers this finds it listening.
+            addValidTargets(o, asked());
+            send(o);
+        } else if (was && !is) {
+            send(msg("targetingDone"));
         }
-        o.add("cards", arr);
-        pendingTargeting = o;
+
+        highlight(prev, next, false);
+        highlight(next, prev, true);
     }
 
+    private static boolean asks(final Selection s) {
+        return !s.cards().isEmpty() || !s.targets().isEmpty() || s.max() > 0;
+    }
+
+    /** Which of this gui's seats is being asked for a target. */
+    private PlayerView asked() {
+        if (getLocalPlayers() != null) {
+            for (PlayerView p : getLocalPlayers()) {
+                if (controllerFor(p.getName()) instanceof forge.player.PlayerControllerHuman h
+                        && h.getInputQueue().getInput() instanceof forge.gamemodes.match.input.InputSelectTargets) {
+                    return p;
+                }
+            }
+        }
+        return getCurrentPlayer();
+    }
+
+    /** What {@code a} has chosen and {@code b} has not, turned on or off. */
+    private void highlight(final Selection a, final Selection b, final boolean on) {
+        JsonArray ids = new JsonArray();
+        // Players by name: their ids are small numbers a card can share. The
+        // one case that matters is declaring attackers, where Forge lights the
+        // defender the next creature will attack — several opponents, one lit.
+        JsonArray players = new JsonArray();
+        JsonArray stack = new JsonArray();
+        for (forge.trackable.TrackableObject t : a.chosen()) {
+            if (b.chosen().contains(t)) {
+                continue;
+            }
+            if (t instanceof PlayerView pv) {
+                players.add(pv.getName());
+            } else if (t instanceof forge.game.spellability.StackItemView si) {
+                stack.add(si.getId());
+            } else {
+                ids.add(t.getId());
+            }
+        }
+        if (ids.isEmpty() && players.isEmpty() && stack.isEmpty()) {
+            return;
+        }
+        JsonObject o = msg("highlight");
+        o.addProperty("on", on);
+        o.add("ids", ids);
+        o.add("players", players);
+        o.add("stack", stack);
+        send(o);
+    }
+
+    /** A spell on the stack is aimed at by tapping it there. */
     @Override
-    public void clearSelectables() {
-        super.clearSelectables();
-        pendingTargeting = null;
-        send(msg("targetingDone"));
+    public boolean canPickStackTargets() {
+        return true;
     }
 
     /**
@@ -969,9 +1038,6 @@ public class BridgeGui extends AbstractGuiGame {
             System.out.println("could not read the targeting ability: " + e);
         }
     }
-
-    /** A targeting announcement waiting for the input to actually be live. */
-    private volatile JsonObject pendingTargeting;
 
     /**
      * Something has been aimed off the table — but has not happened yet.
@@ -1713,8 +1779,7 @@ public class BridgeGui extends AbstractGuiGame {
      */
     @Override
     public List<CardView> manipulateCardList(final String title, final Iterable<CardView> cards,
-                                             final Iterable<CardView> manipulable, final boolean toTop,
-                                             final boolean toBottom, final boolean toAnywhere) {
+                                             final Iterable<CardView> manipulable, final ZoneType secondPile) {
         List<CardView> all = new ArrayList<>();
         if (cards != null) {
             for (CardView c : cards) {
@@ -1726,9 +1791,11 @@ public class BridgeGui extends AbstractGuiGame {
         }
         JsonObject o = msg("manipulate");
         o.addProperty("title", title);
-        o.addProperty("toTop", toTop);
-        o.addProperty("toBottom", toBottom);
-        o.addProperty("toAnywhere", toAnywhere);
+        // Two piles: the top of the library, and the second one — its bottom
+        // (scry) or the graveyard (surveil).
+        o.addProperty("toTop", true);
+        o.addProperty("toBottom", true);
+        o.addProperty("second", secondPile.name());
         o.add("options", options(all, CardView::getName));
         JsonArray movable = new JsonArray();
         if (manipulable != null) {
@@ -2004,6 +2071,13 @@ public class BridgeGui extends AbstractGuiGame {
                 || event instanceof forge.game.event.GameEventZone gz && gz.mode() == forge.game.event.EventValueChangeType.ComplexUpdate) {
             return;
         }
+        // A zone losing or gaining one of the other player's cards: the card
+        // move itself says what may be said. This one also names a card whose
+        // cast is only begun — and may be taken back into the hand.
+        if (versus && event instanceof forge.game.event.GameEventZone z && z.card() != null
+                && z.card().getOwner() != null && !isMine(z.card().getOwner())) {
+            return;
+        }
         JsonObject o = msg("event");
         o.addProperty("kind", event.getClass().getSimpleName());
         o.addProperty("text", redact(String.valueOf(event)));
@@ -2164,57 +2238,6 @@ public class BridgeGui extends AbstractGuiGame {
     }
 
     /**
-     * What the player could do something with right now: the cards Forge
-     * would light up on its own desktop — castable spells, playable lands,
-     * activatable permanents, legal attackers or blockers. The client glows
-     * them, so "what can I do?" is answered by the table, not by trying.
-     */
-    @Override
-    public void setWeaklySelectable(final Iterable<CardView> cards) {
-        super.setWeaklySelectable(cards);
-        JsonObject o = msg("playable");
-        JsonArray ids = new JsonArray();
-        if (cards != null) {
-            for (CardView c : cards) {
-                ids.add(c.getId());
-            }
-        }
-        o.add("ids", ids);
-        send(o);
-    }
-
-    @Override
-    public void clearWeaklySelectable() {
-        super.clearWeaklySelectable();
-        JsonObject o = msg("playable");
-        o.add("ids", new JsonArray());
-        send(o);
-    }
-
-    @Override
-    public void setHighlighted(final Iterable<GameEntityView> entities, final boolean b) {
-        JsonObject o = msg("highlight");
-        o.addProperty("on", b);
-        JsonArray ids = new JsonArray();
-        // Players by name: their ids are small numbers a card can share. The
-        // one case that matters is declaring attackers, where Forge lights the
-        // defender the next creature will attack — several opponents, one lit.
-        JsonArray players = new JsonArray();
-        if (entities != null) {
-            for (GameEntityView e : entities) {
-                if (e instanceof PlayerView pv) {
-                    players.add(pv.getName());
-                } else {
-                    ids.add(e.getId());
-                }
-            }
-        }
-        o.add("ids", ids);
-        o.add("players", players);
-        send(o);
-    }
-
-    /**
      * The card the engine wants looked at.
      *
      * <p>Worth more than it appears: {@code InputSelectTargets.showMessage()}
@@ -2243,12 +2266,6 @@ public class BridgeGui extends AbstractGuiGame {
     @Override
     public void setPanelSelection(final CardView hostCard) {
         setCard(hostCard);
-    }
-
-    /** Forge's save/restore debug hook. Nothing here has a state to hand back. */
-    @Override
-    public GameState getGamestate() {
-        return null;
     }
 
     @Override

@@ -118,3 +118,10 @@ bridge/reports/
 # iOS pipeline work dirs and JvmDowngrader cache
 /tmp/
 /.jvmdg/
+
+# Built engines (bridge/update.mjs): the one in use, the one before, one in the making
+/engine/
+/engine-override/
+/engine-previous/
+/engine-undone/
+/build-local/

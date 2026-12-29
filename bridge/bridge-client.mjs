@@ -26,7 +26,11 @@ const log = (...a) => console.log(...a);
 const short = (s, n = 70) =>
   s == null ? "" : String(s).length > n ? String(s).slice(0, n - 3) + "..." : String(s);
 
-ws.addEventListener("open", () => log("connected to", url));
+ws.addEventListener("open", () => {
+  log("connected to", url);
+  // The engine waits for a deck: nothing is dealt on connecting.
+  ws.send(JSON.stringify({ t: "start", first: "me", deckName: "test", deck: [{ name: "Mountain", count: 24 }, { name: "Raging Goblin", count: 36 }] }));
+});
 
 ws.addEventListener("message", (ev) => {
   let m;

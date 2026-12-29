@@ -258,7 +258,7 @@ public final class BridgeServer {
 
     /** Messages that drive Forge's input, and so may end up waiting on a question. */
     private static final java.util.Set<String> ON_INPUT_THREAD =
-            java.util.Set.of("ok", "cancel", "concede", "card", "seat", "offTable", "declare");
+            java.util.Set.of("ok", "cancel", "concede", "card", "stackItem", "seat", "offTable", "declare");
 
     /**
      * One thread, so taps reach Forge in the order they were made. Not named
@@ -973,6 +973,21 @@ public final class BridgeServer {
                     c.selectCard(cv, null, null);
                     break;
                 }
+                // A spell or ability tapped on the stack: aimed at.
+                case "stackItem": {
+                    forge.game.GameView gv = g.getGameView();
+                    if (c == null || gv == null || gv.getStack() == null || !in.has("sid")) {
+                        break;
+                    }
+                    int sid = in.get("sid").getAsInt();
+                    for (forge.game.spellability.StackItemView si : gv.getStack()) {
+                        if (si.getId() == sid) {
+                            c.selectStackItem(si);
+                            break;
+                        }
+                    }
+                    break;
+                }
                 case "seat": {
                     if (c == null) {
                         break;
@@ -1159,7 +1174,7 @@ public final class BridgeServer {
                     }
                     forge.gamemodes.match.input.Input in0 = human.getInputQueue().getInput();
                     if (!(in0 instanceof forge.gamemodes.match.input.InputSelectTargets targeting)) {
-                        System.out.println("nothing is waiting for a target right now");
+                        System.out.println("nothing is waiting for a target right now (" + in0 + ")");
                         break;
                     }
                     String described = in.has("describe")

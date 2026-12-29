@@ -15,7 +15,8 @@ const last = {}, prompt = {}, buttons = {};
 let question = null;
 const ws = new WebSocket(url);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const send = (o) => ws.send(JSON.stringify(o));
+// One answer to each prompt: the buttons are spent until they are sent again.
+const send = (o) => { if (["ok", "cancel", "card"].includes(o.t)) buttons[o.player] = null; ws.send(JSON.stringify(o)); };
 ws.addEventListener("message", (e) => {
   const m = JSON.parse(e.data);
   last[m.t] = m;
@@ -44,6 +45,7 @@ if (mode === "play") {
     const p = prompt["Into Play"] || "", b = buttons["Into Play"];
     if (!b?.okEnabled && !b?.cancelEnabled) continue;
     const s = await board();
+    if (buttons["Into Play"] !== b) continue; // it moved on while we looked
     const me = s?.seats?.[0];
     if (!me) { send({ t: "ok", player: "Into Play" }); continue; }
     if (struck && /^Priority/.test(p) && (s.seats[1].commanderDamage || []).length) break;

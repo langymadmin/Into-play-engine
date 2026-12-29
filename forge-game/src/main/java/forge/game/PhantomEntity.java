@@ -147,7 +147,7 @@ public class PhantomEntity extends GameEntity {
     }
 
     @Override
-    public boolean canReceiveCounters(final CounterType type) {
+    public boolean canReceiveCounters(final CounterType type, final Map<AbilityKey, Object> params) {
         return true; // accepted, then forgotten — refusing would fizzle the spell
     }
 
