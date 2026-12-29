@@ -27,7 +27,9 @@ param(
     [string]$App = "",
     [int]$Port = 8099,
     [string]$Heap = "2g",
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    # The "Into Play - new cards" icon: look for them now, whenever it last did.
+    [switch]$NewCards
 )
 
 $ErrorActionPreference = "Stop"
@@ -39,6 +41,7 @@ $logs = Join-Path $engineRoot "bridge\logs"
 $url = "http://localhost:$Port/"
 
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 # Run hidden, so problems are said in a box rather than a console.
 function Say($msg, $buttons = "OK", $icon = "Error") {
     return [System.Windows.Forms.MessageBox]::Show($msg, "Into Play", $buttons, $icon)
@@ -109,6 +112,10 @@ function EngineUpdatedAfter($started) {
     return $false
 }
 
+if ($NewCards -and (Listening $Port)) {
+    Say "Into Play is running. Stop it first (the Stop Into Play icon), then look for new cards." "OK" "Information" | Out-Null
+    exit 0
+}
 if (Listening $Port) {
     if (ServesApp) {
         $proc = EngineProcess
@@ -137,9 +144,11 @@ function IsArm64Exe($path) {
         return [BitConverter]::ToUInt16($b, $pe + 4) -eq 0xAA64
     } catch { return $false }
 }
-if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64" -or $env:PROCESSOR_ARCHITEW6432 -eq "ARM64") {
-    $arm = Get-ChildItem "C:\Program Files\Eclipse Adoptium", "C:\Program Files\Microsoft", "C:\Program Files\Java" -Recurse -Filter java.exe -ErrorAction SilentlyContinue |
-        Where-Object { $_.DirectoryName -like "*\bin" -and (IsArm64Exe $_.FullName) } | Select-Object -First 1
+# Asked of the processor, not of PROCESSOR_ARCHITECTURE: that says how this
+# script was started, and an emulated parent makes it say AMD64.
+if ("$env:PROCESSOR_IDENTIFIER" -match "ARM" -or $env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
+    $arm = Get-ChildItem "C:\Program Files\Microsoft\jdk-*\bin\java.exe", "C:\Program Files\Eclipse Adoptium\*\bin\java.exe", "C:\Program Files\Java\*\bin\java.exe" -ErrorAction SilentlyContinue |
+        Where-Object { IsArm64Exe $_.FullName } | Select-Object -First 1
     if ($arm) { $java = $arm.FullName }
 }
 if (-not $java) {
@@ -150,8 +159,68 @@ if (-not $java) {
 if (-not $java) { Say "No Java found. Install Java 21 (winget install EclipseAdoptium.Temurin.21.JRE) and try again."; exit 1 }
 if (-not (Test-Path (Join-Path $engineRoot "engine"))) { Say "No 'engine' folder in $engineRoot. See bridge\windows\LOCAL-WINDOWS.md."; exit 1 }
 
-# --- the engine (hidden; loads the cards while the app builds) --------------
+# --- new cards --------------------------------------------------------------
+# Once a week, before the engine starts: has Forge brought out new cards? Then
+# it asks. bridge\update.mjs does the work beside the engine in use, and only
+# switches over once the robots have played on the new one.
 New-Item -ItemType Directory -Force $logs | Out-Null
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+$looked = Join-Path $logs "update-looked.txt"
+$due = $NewCards -or -not (Test-Path $looked) -or (Get-Item $looked).LastWriteTime -lt (Get-Date).AddDays(-7)
+function UpdateSays {
+    try { return Get-Content (Join-Path $logs "update.json") -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
+}
+function RunUpdate($mode, $seconds, $title) {
+    Remove-Item (Join-Path $logs "update.json") -ErrorAction SilentlyContinue
+    $p = Start-Process -FilePath $node -WindowStyle Hidden -WorkingDirectory $engineRoot -PassThru -ArgumentList @("bridge\update.mjs", $mode)
+    $form = $null
+    if ($title) {
+        $form = New-Object System.Windows.Forms.Form
+        $form.Text = "Into Play"; $form.Width = 440; $form.Height = 170; $form.StartPosition = "CenterScreen"
+        $form.FormBorderStyle = "FixedDialog"; $form.ControlBox = $false; $form.TopMost = $true
+        $label = New-Object System.Windows.Forms.Label
+        $label.Left = 20; $label.Top = 20; $label.Width = 390; $label.Height = 50; $label.Text = $title
+        $label.Font = New-Object System.Drawing.Font("Segoe UI", 11)
+        $bar = New-Object System.Windows.Forms.ProgressBar
+        $bar.Left = 20; $bar.Top = 80; $bar.Width = 390; $bar.Style = "Marquee"
+        $form.Controls.Add($label); $form.Controls.Add($bar); $form.Show()
+    }
+    $end = (Get-Date).AddSeconds($seconds)
+    while (-not $p.HasExited -and (Get-Date) -lt $end) {
+        if ($form) { $s = UpdateSays; if ($s) { $label.Text = $s.text }; [System.Windows.Forms.Application]::DoEvents() }
+        Start-Sleep -Milliseconds 200
+    }
+    if (-not $p.HasExited) { & taskkill /PID $p.Id /T /F | Out-Null }
+    if ($form) { $form.Close() }
+    return UpdateSays
+}
+if ($node -and $due -and -not (Listening $Port)) {
+    $new = RunUpdate "look" 25 $null
+    if ($new -and $new.cards -gt 0) {
+        $a = Say "$($new.cards) new cards have come out. Add them now? It takes about two minutes. Your saved game and decks stay as they are." "YesNo" "Question"
+        if ($a -eq "Yes") {
+            $r = RunUpdate "all" 600 "Getting the new cards..."
+            if (-not $r -or $r.failed) {
+                $why = if ($r) { $r.text } else { "It took too long." }
+                Say "The new cards could not be added yet, so you play on with the ones you had.`n`n$why`n`nClaude can sort this out: say 'the card update stopped'." "OK" "Information" | Out-Null
+            } else { Say $r.text "OK" "Information" | Out-Null }
+        }
+    } elseif ($NewCards) {
+        $why = if ($new) { $new.text } else { "Could not reach Forge. Is there a network?" }
+        Say $why "OK" "Information" | Out-Null
+    }
+}
+
+# --- the engine (hidden; loads the cards while the app builds) --------------
+# The last game's log is kept: a problem is often looked into days later.
+$last = Join-Path $logs "engine.log"
+if ((Test-Path $last) -and (Get-Item $last).Length -gt 0) {
+    $old = Join-Path $logs "old"
+    New-Item -ItemType Directory -Force $old | Out-Null
+    $when = (Get-Item $last).LastWriteTime.ToString("yyyy-MM-dd_HH-mm")
+    Move-Item $last (Join-Path $old "engine-$when.log") -Force -ErrorAction SilentlyContinue
+    Get-ChildItem $old -Filter "engine-*.log" | Sort-Object LastWriteTime -Descending | Select-Object -Skip 30 | Remove-Item -ErrorAction SilentlyContinue
+}
 $cp = "engine\*;engine"
 if (Test-Path (Join-Path $engineRoot "engine-override")) { $cp = "engine-override;$cp" }
 # Quoted by hand: Start-Process joins these into one line, and the folder

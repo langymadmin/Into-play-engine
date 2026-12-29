@@ -31,6 +31,10 @@ jobs:
           java-version: '21'
           cache: maven      # keeps the downloaded dependencies between runs
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'   # its own WebSocket, for the robots
+
       - name: Build engine modules
         run: >
           mvn -B -q -pl forge-gui -am
@@ -90,32 +94,24 @@ jobs:
       - name: Can a spell still be aimed at something the engine cannot see?
         run: timeout 300 java -cp "engine/*:engine" PhantomSpike forge-gui/res
 
-      # The bridge, driven by a WebSocket client that presses OK through every
-      # phase and taps a card whenever the engine wants one. It has to play a
-      # game to the end, which is a stronger claim than it sounds: three threads
-      # — engine, socket, client — hand control to each other hundreds of times,
-      # and a deadlock anywhere stops the game quietly rather than failing.
-      - name: Can a whole game be played over the socket?
+      # Two players on their own sockets and a phone, played by a robot to the
+      # end of the game: nothing hidden is named to the wrong player, take-back,
+      # hold, a dropped tablet, a report. Three threads - engine, socket, client -
+      # hand control to each other thousands of times, and a deadlock anywhere
+      # stops the game quietly rather than failing.
+      - name: Tablet against tablet, a whole game over the sockets
         run: |
           javac -cp "engine/*" -d engine bridge/src/forge/intoplay/*.java
           java -Xmx2g -cp "engine/*:engine" forge.intoplay.BridgeMain forge-gui/res 8099 \
             > bridge-server.log 2>&1 &
           SERVER=$!
-          # Loading 34k card scripts takes a few seconds, so wait for the socket
-          # rather than guessing at a sleep. Without the card database the engine
-          # gets as far as the coin toss and then NPEs while dealing opening
-          # hands, which looks like a broken bridge and is not one.
           for _ in $(seq 1 90); do
             grep -q "bridge listening" bridge-server.log && break
             sleep 1
           done
-          grep -q "bridge listening" bridge-server.log || {
-            echo "::error::the bridge never came up"
-            grep -v "not assigned to any set" bridge-server.log | tail -20
-            exit 1
-          }
-          node bridge/bridge-client.mjs ws://localhost:8099/play 110 || {
-            echo "::error::a game could not be played over the bridge"
+          CODE=$(grep -oE "code [0-9]{4}" bridge-server.log | head -1 | cut -d' ' -f2)
+          node bridge/two-tablets.mjs ws://localhost:8099/play 90 --code "$CODE" || {
+            echo "::error::two tablets could not play a game"
             grep -v "not assigned to any set" bridge-server.log | tail -30
             kill $SERVER 2>/dev/null || true
             exit 1

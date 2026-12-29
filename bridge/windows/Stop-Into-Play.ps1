@@ -2,7 +2,15 @@
 #
 #   powershell -ExecutionPolicy Bypass -File bridge\windows\Stop-Into-Play.ps1
 
-param([int]$Port = 8099)
+# The "Stop Into Play" icon runs it hidden with -Box: said in a box instead.
+param([int]$Port = 8099, [switch]$Box)
+
+function Say($msg) {
+    if ($Box) {
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show($msg, "Into Play", "OK", "Information") | Out-Null
+    } else { Write-Host "  $msg" }
+}
 
 # The keeper first (Keep-Table.ps1), or it starts the tunnel again.
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |

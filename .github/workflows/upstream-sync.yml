@@ -15,6 +15,10 @@
 # visible on a schedule, not to do it unsupervised.
 name: Upstream sync
 
+# NOT RUNNING, and it never was: GitHub only starts scheduled jobs from the
+# default branch, and that is master here. What does the work now is
+# bridge/update.mjs, asked by Start-Into-Play once a week. This can still be
+# started by hand if that computer is not at hand.
 on:
   schedule:
     - cron: '37 6 * * 1'   # Mondays, early. Odd minute on purpose: the hour and

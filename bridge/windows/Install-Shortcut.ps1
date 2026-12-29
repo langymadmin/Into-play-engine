@@ -31,6 +31,8 @@ Make (Join-Path ([Environment]::GetFolderPath("Desktop")) "Into Play.lnk") "" "S
 # And one to stop it: the engine, the tunnel and the keeper (a game in
 # progress is saved, and offered again at the next start).
 Make (Join-Path ([Environment]::GetFolderPath("Desktop")) "Stop Into Play.lnk") "" "Stop Into Play" (Join-Path $PSScriptRoot "Stop-Into-Play.vbs")
+# New cards, without waiting for the weekly look.
+Make (Join-Path ([Environment]::GetFolderPath("Desktop")) "Into Play - new cards.lnk") " -NewCards" "Look for new cards now"
 if ($Startup) {
     Make (Join-Path ([Environment]::GetFolderPath("Startup")) "Into Play engine.lnk") " -NoBrowser" "Start the Into Play engine at sign-in"
 }
