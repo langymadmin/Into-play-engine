@@ -1,0 +1,13 @@
+# Several triggers at once ("Resolve all"): cast the Bears with four Soul Wardens out.
+humanlife=20
+humanhand=Grizzly Bears;Grizzly Bears;Lightning Bolt
+humanbattlefield=Soul Warden;Soul Warden;Soul Warden;Soul Warden;Forest;Forest;Forest;Forest;Mountain
+humanlibrary=Forest;Forest;Forest;Forest;Forest
+humangraveyard=
+ailife=20
+aihand=
+aibattlefield=
+turn=3
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
