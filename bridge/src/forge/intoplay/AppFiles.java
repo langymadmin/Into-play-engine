@@ -85,12 +85,18 @@ final class AppFiles extends SimpleChannelInboundHandler<FullHttpRequest> {
             root = null;
         }
         // The pre-game check (v3 ReadySheet): how this engine is running.
+        // Off the network thread: ?deep=1 asks the public address for itself.
         if ("/health.json".equals(uri)) {
-            res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK,
-                    Unpooled.copiedBuffer(Reports.health().toString(), java.nio.charset.StandardCharsets.UTF_8));
-            res.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json");
-            res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
-            root = null;
+            final boolean deep = req.uri().contains("deep=1");
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                FullHttpResponse r = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK,
+                        Unpooled.copiedBuffer((deep ? Reports.deepHealth() : Reports.health()).toString(), java.nio.charset.StandardCharsets.UTF_8));
+                r.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json");
+                r.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
+                r.headers().set(HttpHeaderNames.CONTENT_LENGTH, r.content().readableBytes());
+                ctx.writeAndFlush(r).addListener(ChannelFutureListener.CLOSE);
+            });
+            return;
         }
         if (res == null && "/engine.json".equals(uri)) {
             res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK,

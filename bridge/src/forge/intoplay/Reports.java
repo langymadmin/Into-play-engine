@@ -118,6 +118,68 @@ final class Reports {
         }
     }
 
+    private static volatile forge.card.CardEdition playable;
+
+    private static forge.card.CardEdition newestPlayable() {
+        if (playable != null) {
+            return playable;
+        }
+        try {
+            forge.card.CardDb db = forge.StaticData.instance().getCommonCards();
+            for (forge.card.CardEdition e : forge.StaticData.instance().getEditions()) {
+                if (e.getDate() == null || (playable != null && !e.getDate().after(playable.getDate()))) {
+                    continue;
+                }
+                int all = 0;
+                int have = 0;
+                for (forge.card.CardEdition.EditionEntry c : e.getCards()) {
+                    all++;
+                    if (db.contains(c.name())) {
+                        have++;
+                    }
+                }
+                // A handful of promos is not a set.
+                if (all >= 50 && have >= all * 0.95) {
+                    playable = e;
+                }
+            }
+        } catch (RuntimeException e) {
+            // Cards still loading.
+            playable = null;
+        }
+        return playable;
+    }
+
+    /** With the public address (Setup-Tunnel.ps1's), asked for this very engine. */
+    static JsonObject deepHealth() {
+        JsonObject o = health();
+        try {
+            Path yml = Paths.get(System.getProperty("user.home"), ".cloudflared", "into-play.yml");
+            if (Files.exists(yml)) {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^\\s*-?\\s*hostname:\\s*(\\S+)")
+                        .matcher(Files.readString(yml));
+                if (m.find()) {
+                    String host = m.group(1);
+                    o.addProperty("address", host);
+                    boolean ok = false;
+                    try {
+                        java.net.http.HttpResponse<String> r = java.net.http.HttpClient.newHttpClient().send(
+                                java.net.http.HttpRequest.newBuilder(java.net.URI.create("https://" + host + "/engine.json"))
+                                        .timeout(java.time.Duration.ofSeconds(6)).build(),
+                                java.net.http.HttpResponse.BodyHandlers.ofString());
+                        ok = r.statusCode() == 200 && r.body().contains("\"engine\"");
+                    } catch (java.io.IOException | IllegalArgumentException e) {
+                        ok = false;
+                    }
+                    o.addProperty("addressOk", ok);
+                }
+            }
+        } catch (java.io.IOException | InterruptedException e) {
+            System.out.println("health: " + e);
+        }
+        return o;
+    }
+
     /**
      * How this engine is running, for the pre-game check and every report.
      * {@code emulated}: an x64 Java on an ARM computer — several times slower,
@@ -135,22 +197,13 @@ final class Reports {
         Runtime r = Runtime.getRuntime();
         o.addProperty("memoryUsedMb", (r.totalMemory() - r.freeMemory()) >> 20);
         o.addProperty("memoryMaxMb", r.maxMemory() >> 20);
-        // The newest set the engine knows, so "are the new cards in?" has an answer.
-        try {
-            forge.card.CardEdition newest = null;
-            for (forge.card.CardEdition e : forge.StaticData.instance().getEditions()) {
-                if (e.getDate() != null && !e.getDate().after(new java.util.Date())
-                        && (newest == null || e.getDate().after(newest.getDate()))) {
-                    newest = e;
-                }
-            }
-            if (newest != null) {
-                o.addProperty("newestSet", newest.getName());
-                o.addProperty("newestSetDate", new java.text.SimpleDateFormat("yyyy-MM-dd").format(newest.getDate()));
-            }
-        } catch (RuntimeException e) {
-            // Cards still loading.
-            o.addProperty("loading", true);
+        // "Are the new cards in?" - the newest set nearly all of whose cards the
+        // engine can play. Knowing a set's list is not the same: that arrives
+        // months before the cards.
+        forge.card.CardEdition newest = newestPlayable();
+        if (newest != null) {
+            o.addProperty("newestSet", newest.getName());
+            o.addProperty("newestSetDate", new java.text.SimpleDateFormat("yyyy-MM-dd").format(newest.getDate()));
         }
         return o;
     }

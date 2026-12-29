@@ -1012,6 +1012,15 @@ public final class BridgeServer {
                     }
                     break;
                 }
+                // This player's tablet started the pass dial (or, with 0, one of
+                // their screens has pressed): their other screens follow it.
+                case "dial": {
+                    JsonObject o = new JsonObject();
+                    o.addProperty("t", "dial");
+                    o.addProperty("seconds", in.has("seconds") ? in.get("seconds").getAsInt() : 0);
+                    g.sendJson(o);
+                    break;
+                }
                 // "Something went wrong": everything needed to look into it,
                 // kept on this computer (see Reports).
                 case "report": {
