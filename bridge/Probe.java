@@ -22,9 +22,9 @@ public class Probe {
 
         CardStorageReader reader = new CardStorageReader(
                 res + "/cardsfolder", CardStorageReader.ProgressObserver.emptyObserver, false);
-        StaticData data = new StaticData(reader, null,
-                res + "/editions", "/home/claude/probe/empty-editions", res + "/blockdata",
-                "LatestCoreExp", true, false);
+        StaticData data = new StaticData(reader, null, null, null,
+                res + "/editions", "/home/claude/probe/empty-editions", res + "/blockdata", "",
+                "LatestCoreExp", true, false, false);
 
         long ms = System.currentTimeMillis() - t0;
         long after = used();
