@@ -24,8 +24,8 @@ Join the **Forge community** on [Discord](https://discord.gg/HcPJNyD66a)!
 
 ### 📥 Desktop
 1. **Latest Releases:** Download the latest version [here](https://github.com/Card-Forge/forge/releases/latest).
-2. **Snapshot Build:** For the latest development version, grab the `forge-gui-desktop` tarball from our [Snapshot Build](https://github.com/Card-Forge/forge/releases/tag/daily-snapshots).
-   - **Tip:** Extract to a new folder to prevent version conflicts.
+2. **Snapshot Build:** For the latest development version, download `forge-launcher.jar` from our [Snapshot Build](https://github.com/Card-Forge/forge/releases/tag/daily-snapshots) and run it. The Forge Launcher installs, updates and starts Forge.
+   - To install without the launcher, use the `forge-installer` jar or tarball from the same page. Extract the tarball to a new folder to prevent version conflicts.
 3. **User Data Management:** Previous players’ data is preserved during upgrades.
 4. **Java Requirement:** Ensure you have **Java 17 or later** installed.
 
@@ -35,7 +35,7 @@ Join the **Forge community** on [Discord](https://discord.gg/HcPJNyD66a)!
 
 ### 📱 iOS (early stage)
 - Build the **IPA** according to Wiki
-- No jailbreak needed, only developer mode and iOS 16-26
+- No jailbreak needed, only developer mode and iOS 16-27
 - Connect your device to a PC to self-sign and upload the app file, multiple tools exist e.g. [Sideloadly](https://sideloadly.io)
 
 ---

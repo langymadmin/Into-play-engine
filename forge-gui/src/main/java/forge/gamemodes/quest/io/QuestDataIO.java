@@ -27,6 +27,7 @@ import com.thoughtworks.xstream.io.HierarchicalStreamWriter;
 import com.thoughtworks.xstream.security.NoTypePermission;
 import com.thoughtworks.xstream.security.NullPermission;
 import com.thoughtworks.xstream.security.PrimitiveTypePermission;
+import forge.StaticData;
 import forge.card.CardEdition;
 import forge.deck.CardPool;
 import forge.deck.Deck;
@@ -576,11 +577,6 @@ public class QuestDataIO {
                 }
                 writer.endNode();
 
-                // TODO Save bracket instead of standings
-                //writer.startNode("bracket");
-                //draft.getBracket().exportToXML(writer);
-                //writer.endNode();
-
                 writer.startNode("aiNames");
                 i = 0;
                 for (String name : draft.getAINames()) {
@@ -650,7 +646,6 @@ public class QuestDataIO {
                             block = reader.getValue();
                             break;
                         case "standings":
-                            // TODO Leaving for older quest datas, but will convert immediately to bracket
                             standings = new String[15];
                             int i = 0;
                             while (reader.hasMoreChildren()) {
@@ -658,9 +653,6 @@ public class QuestDataIO {
                                 standings[i++] = reader.getValue();
                                 reader.moveUp();
                             }
-                            break;
-                        case "bracket":
-                            // TODO For newer quest datas, that store brackets
                             break;
                         case "aiNames":
                             int ii = 0;
@@ -694,12 +686,10 @@ public class QuestDataIO {
                 draft.setBoosterConfiguration(boosterConfiguration);
                 draft.setEntryFee(entryFee);
                 draft.setBlock(block);
-                // TODO Stop setting standings once Bracket is loading from IO
-                draft.setStandings(standings);
-                if (standings != null) {
-                    draft.setBracket(QuestEventDraft.createBracketFromStandings(standings, aiNames, aiIcons));
-                }
                 draft.setAINames(aiNames);
+                if (standings != null) {
+                    draft.setStandings(standings);
+                }
                 draft.setAIIcons(aiIcons);
                 draft.setStarted(started);
                 draft.setAge(age);
@@ -768,7 +758,7 @@ public class QuestDataIO {
                     final int cnt = StringUtils.isNumeric(sCnt) ? Integer.parseInt(sCnt) : 1;
                     final String nodename = reader.getNodeName();
                     if ("string".equals(nodename)) {
-                        pool.add(FModel.getMagicDb().getCommonCards().getCard(reader.getValue()));
+                        pool.add(StaticData.instance().fetchCard(reader.getValue()));
                     } else if ("card".equals(nodename)) { // new format
                         PaperCard pc = this.readCardPrinted(reader);
                         if (pc != null) {
@@ -876,6 +866,7 @@ public class QuestDataIO {
                 final String nodename = reader.getNodeName();
 
                 if ("string".equals(nodename)) {
+                    //legacy code
                     result.add(FModel.getMagicDb().getCommonCards().getCard(reader.getValue()));
                 } else if ("card".equals(nodename)) { // new format
                     result.add(this.readCardPrinted(reader), cnt);
@@ -903,7 +894,7 @@ public class QuestDataIO {
             if (name == null) {
                 name = reader.getAttribute("s");
             }
-            return QuestController.getPrecons().get(name);
+            return QuestController.getShopPrecon(name);
         }
 
         protected BoosterPack readBooster(final HierarchicalStreamReader reader) {
@@ -937,7 +928,7 @@ public class QuestDataIO {
             final String sIndex = reader.getAttribute("i");
             final short index = StringUtils.isNumeric(sIndex) ? Short.parseShort(sIndex) : 0;
             final boolean foil = "1".equals(reader.getAttribute("foil"));
-            PaperCard card = FModel.getMagicDb().getOrLoadCommonCard(name, set, index, foil);
+            PaperCard card = FModel.getMagicDb().getOrLoadCard(name, set, index, foil);
             if (null == card) {
                 System.err.println("Warning: Unsupported card found in quest save: " + name + " from edition " + set +". It will be removed from the quest save.");
             }

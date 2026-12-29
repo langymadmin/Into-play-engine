@@ -49,14 +49,9 @@ public abstract class NetworkGuiGame extends AbstractGuiGame implements IHasForg
         // Log with game context for easier correlation
         String activePlayerName = getGameView().getPlayerTurn() != null ? getGameView().getPlayerTurn().getName() : "?";
         String phaseName = getGameView().getPhase() != null ? getGameView().getPhase().name() : "?";
-        netLog.info("[DeltaSync] === START applyDelta seq={} (Turn {}, {}, Active={}) ===",
-                packet.getSequenceNumber(), getGameView().getTurn(), phaseName, activePlayerName);
+        int turn = getGameView().getTurn();
 
         boolean hasEvents = packet.hasEvents();
-        if (hasEvents) {
-            netLog.info("[DeltaSync] {} events received with delta seq={}",
-                    packet.getEvents().size(), packet.getSequenceNumber());
-        }
 
         int newObjectCount = 0;
         int appliedCount = 0;
@@ -64,6 +59,7 @@ public abstract class NetworkGuiGame extends AbstractGuiGame implements IHasForg
 
         List<Map.Entry<TrackableObject, Map<TrackableProperty, Object>>> pendingPropertyApplications = new ArrayList<>();
         Map<Integer, CardStateView> csvRegistry = new HashMap<>();
+        replacedCards.clear();
         Map<Integer, Map<TrackableProperty, Object>> newObjects = packet.getNewObjects();
         if (!newObjects.isEmpty()) {
             // Sort by delta key so CardViews (type 0) are created before CSVs (type 4)
@@ -87,7 +83,7 @@ public abstract class NetworkGuiGame extends AbstractGuiGame implements IHasForg
                         }
                         CardStateView csv = findCsvByState(parent, state);
                         if (csv != null) {
-                            ((Map<TrackableProperty, Object>) csv.getProps()).clear();
+                            csv.getProps().clear();
                         } else {
                             csv = parent.createAlternateState(state);
                         }
@@ -105,20 +101,16 @@ public abstract class NetworkGuiGame extends AbstractGuiGame implements IHasForg
                     netLog.error(e, "[DeltaSync] Error creating new object type={} id={}", objectType, objectId);
                 }
             }
-            netLog.info("[DeltaSync] Created {} new objects (phase 1a)", newObjectCount);
 
             // STEP 2: Populate new objects now that all exist for cross-references
-            int propsApplied = 0;
             for (Map.Entry<TrackableObject, Map<TrackableProperty, Object>> pending : pendingPropertyApplications) {
                 try {
                     applyPropertyMap(pending.getKey(), pending.getValue(), tracker, csvRegistry);
-                    propsApplied++;
                 } catch (Exception e) {
                     netLog.error("[DeltaSync] Error applying properties to object {}: {}",
                             pending.getKey().getId(), e.getMessage());
                 }
             }
-            netLog.trace("[DeltaSync] Applied properties to {} objects (phase 1b)", propsApplied);
         }
 
         // STEP 3: Apply property deltas to existing objects
@@ -157,19 +149,13 @@ public abstract class NetworkGuiGame extends AbstractGuiGame implements IHasForg
             }
         }
 
-        // Log summary with timing
-        long elapsed = System.currentTimeMillis() - startTime;
-        if (newObjectCount > 0 || appliedCount > 0 || skippedCount > 0) {
-            netLog.info("[DeltaSync] === END seq={} ({}ms, {} new, {} deltas, {} skipped) ===",
-                    packet.getSequenceNumber(), elapsed, newObjectCount, appliedCount, skippedCount);
-        } else {
-            netLog.info("[DeltaSync] === END seq={} ({}ms, no changes) ===",
-                    packet.getSequenceNumber(), elapsed);
-        }
+        netLog.info("[DeltaSync] Applied seq={} (Turn {}, {}, Active={}): {} new, {} deltas, {} skipped, {} events, {}ms",
+                packet.getSequenceNumber(), turn, phaseName, activePlayerName, newObjectCount, appliedCount, skippedCount,
+                hasEvents ? packet.getEvents().size() : 0, System.currentTimeMillis() - startTime);
 
         // Unwrap and dispatch events now that new objects are in the tracker.
         if (hasEvents) {
-            List<GameEvent> resolvedEvents = TrackableSerializer.unwrapEvents(packet.getEvents(), tracker);
+            List<GameEvent> resolvedEvents = TrackableSerializer.unwrapEvents(packet.getEvents(), tracker, replacedCards);
             if (!resolvedEvents.isEmpty()) {
                 handleGameEvents(resolvedEvents);
             }
@@ -425,6 +411,9 @@ public abstract class NetworkGuiGame extends AbstractGuiGame implements IHasForg
         return combat;
     }
 
+    /** The card instances this packet replaced, so its events can show a card as it was before the move. */
+    private final Map<Integer, CardView> replacedCards = new HashMap<>();
+
     private TrackableObject createObjectOnly(int objectType, int objectId, Tracker tracker) {
         String typeName = getObjectTypeName(objectType);
 
@@ -437,14 +426,14 @@ public abstract class NetworkGuiGame extends AbstractGuiGame implements IHasForg
                 // object is created while the old one persists for existing references
                 // (e.g., StackItemView.SourceCard still shows the card's state from
                 // when the ability went on the stack).
+                replacedCards.put(objectId, (CardView) existing);
                 CardView replacement = new CardView(objectId, tracker);
                 tracker.putObj(TrackableTypes.CardViewType, objectId, replacement);
-                netLog.trace("[DeltaSync] CardView ID={} replaced with new instance", objectId);
                 return replacement;
             }
             // Non-CardView types: clear and reuse (PlayerView identity must be preserved
             // for GUI player matching; other types are rarely replaced).
-            ((Map<TrackableProperty, Object>) existing.getProps()).clear();
+            existing.getProps().clear();
             netLog.trace("[DeltaSync] {} ID={} already exists (replaced), cleared stale props",
                     typeName, objectId);
             return existing;
@@ -459,7 +448,6 @@ public abstract class NetworkGuiGame extends AbstractGuiGame implements IHasForg
             case DeltaPacket.TYPE_CARD_VIEW:
                 obj = new CardView(objectId, tracker);
                 tracker.putObj(TrackableTypes.CardViewType, objectId, (CardView) obj);
-                netLog.trace("[DeltaSync] Created CardView ID={}, registered in tracker", objectId);
                 break;
             case DeltaPacket.TYPE_PLAYER_VIEW:
                 obj = new PlayerView(objectId, tracker);

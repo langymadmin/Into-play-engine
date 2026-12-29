@@ -5,6 +5,7 @@ import forge.game.phase.PhaseType;
 import forge.game.player.PlayerView;
 import forge.game.player.actions.PlayerAction;
 import forge.game.spellability.SpellAbilityView;
+import forge.game.spellability.StackItemView;
 import forge.gamemodes.match.DrawOfferMessage;
 import forge.gamemodes.match.NextGameDecision;
 import forge.gamemodes.match.YieldController;
@@ -86,6 +87,11 @@ public class NetGameController implements IGameController {
     }
 
     @Override
+    public void selectStackItem(final StackItemView item) {
+        send(ProtocolMethod.selectStackItem, item);
+    }
+
+    @Override
     public void nextGameDecision(final NextGameDecision decision) {
         send(ProtocolMethod.nextGameDecision, decision);
     }
@@ -126,11 +132,6 @@ public class NetGameController implements IGameController {
     @Override
     public void alphaStrike() {
         send(ProtocolMethod.alphaStrike);
-    }
-
-    @Override
-    public void reorderHand(final CardView card, final int index) {
-        send(ProtocolMethod.reorderHand, card, index);
     }
 
     @Override
@@ -200,20 +201,31 @@ public class NetGameController implements IGameController {
         return macros;
     }
     public class NetMacroSystem implements IMacroSystem {
+        private volatile State state = new State(false, false, false);
+
         @Override
         public void addRememberedAction(PlayerAction action) {
             // DO i need to send this?
         }
 
         @Override
-        public void setRememberedActions() {
-            send(ProtocolMethod.setRememberedActions);
+        public void repeatRememberedActions() {
+            send(ProtocolMethod.repeatRememberedActions);
         }
 
         @Override
-        public void nextRememberedAction() {
-            send(ProtocolMethod.nextRememberedAction);
+        public void applyState(final State state) {
+            this.state = state;
         }
+
+        @Override
+        public boolean isReplaying() { return state.replaying(); }
+
+        @Override
+        public boolean isPaused() { return state.paused(); }
+
+        @Override
+        public boolean hasRememberedActions() { return state.hasActions(); }
 
         @Override
         public String playbackText() {

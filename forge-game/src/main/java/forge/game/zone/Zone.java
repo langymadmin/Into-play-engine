@@ -80,11 +80,6 @@ public class Zone implements java.io.Serializable, Iterable<Card> {
         return new ZoneView(PlayerView.get(getPlayer()), zoneType);
     }
 
-    public final void reorder(final Card c, final int index) {
-        cardList.remove(c);
-        cardList.add(index, c);
-    }
-
     public final void add(final Card c) {
         add(c, null);
     }
@@ -102,12 +97,23 @@ public class Zone implements java.io.Serializable, Iterable<Card> {
             return;
         }
 
-        //ensure commander returns to being first card in command zone
-        if (index == null && zoneType == ZoneType.Command && c.isCommander()) {
-            index = 0;
-            if (game.getRules().hasAppliedVariant(GameType.Oathbreaker) && c.getRules().canBeSignatureSpell()
-                    && !cardList.isEmpty() && cardList.get(0).isCommander()) {
-                index = 1; //signature spell should return to being second card in command zone if oathbreaker is there too
+        // Prioritize commanders, the planar die, and planes in the command zone.
+        if (index == null && zoneType == ZoneType.Command) {
+            if (c.isCommander()) {
+                index = 0;
+                if (game.getRules().hasAppliedVariant(GameType.Oathbreaker) && c.getRules().canBeSignatureSpell()
+                        && !cardList.isEmpty() && cardList.get(0).isCommander()) {
+                    index = 1; //signature spell should return to being second card in command zone if oathbreaker is there too
+                }
+            } else if ("Planar Dice".equals(c.getName()) || c.isPlane()) {
+                index = 0;
+                for (final Card card : cardList) {
+                    if (!card.isCommander() && !"Planar Dice".equals(card.getName())
+                            && !(c.isPlane() && card.isPlane())) {
+                        break;
+                    }
+                    index++;
+                }
             }
         }
 
@@ -238,10 +244,6 @@ public class Zone implements java.io.Serializable, Iterable<Card> {
             return Lists.newArrayList(cardsAdded.get(origin));
         }
 
-        if (cardsAdded.isEmpty()) {
-            return List.of();
-        }
-
         // all cards if key == null
         return Lists.newArrayList(cardsAdded.values());
     }
@@ -285,5 +287,17 @@ public class Zone implements java.io.Serializable, Iterable<Card> {
         Card lki = CardCopyService.getLKICopy(c);
         cardsAddedThisTurn.put(zt, lki);
         enteredFromThisTurn.put(lki, zt);
+    }
+
+    public void updateLKI(Card c) {
+        final ZoneType zt = enteredFromThisTurn.get(c);
+        if (zt == null) {
+            return;
+        }
+        final List<Card> added = cardsAddedThisTurn.get(zt);
+        final int idx = added.lastIndexOf(c);
+        if (idx >= 0) {
+            added.set(idx, CardCopyService.getLKICopy(c));
+        }
     }
 }

@@ -4,7 +4,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import forge.card.CardSplitType;
+import forge.item.PaperCard;
 import forge.localinstance.properties.ForgeConstants;
+import forge.util.ImageUtil;
 import forge.util.ThreadUtil;
 import org.tinylog.Logger;
 
@@ -36,6 +39,7 @@ public final class CdnUuidCache {
 
     private static final String FALLBACK_LANG    = "en";
     private static final String BULK_SYNC_PROMPT_MARKER = ".bulk_sync_prompt";
+    private static final String BULK_SYNC_DONE_MARKER = ".bulk_sync_done";
     private static final Duration MISS_RETRY_AFTER = Duration.ofDays(1);
 
     /**
@@ -83,11 +87,10 @@ public final class CdnUuidCache {
     }
 
     /** Cache: setCode → (collectorNumber → (lang → LangUuids)) */
-    private static final ConcurrentHashMap<String, Map<String, Map<String, LangUuids>>> setCache =
-            new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Map<String, Map<String, LangUuids>>> setCache = new ConcurrentHashMap<>();
 
     /** Set codes a lookup couldn't answer locally, waiting for {@link #syncPendingSets}. */
-    private static final Set<String> pendingSyncs = ConcurrentHashMap.newKeySet();
+    private static final Set<String> pendingSyncs = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     /** Submits {@link #syncPendingSets} to the shared pool; tests disable this. */
     static volatile boolean autoSyncEnabled = true;
@@ -133,6 +136,30 @@ public final class CdnUuidCache {
 
     private static File bulkSyncPromptMarker() {
         return new File(cacheDir(), BULK_SYNC_PROMPT_MARKER);
+    }
+
+    /**
+     * When the last bulk sync finished, or 0 if none has or it left out the given language. Every bulk sync covers English.
+     * Single sets are cached without one as their cards are viewed.
+     */
+    public static long lastBulkSync(String langCode) {
+        File marker = new File(cacheDir(), BULK_SYNC_DONE_MARKER);
+        try {
+            return "en".equals(langCode) || marker.exists()
+                    && langCode.equals(new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8)) ? marker.lastModified() : 0;
+        } catch (IOException e) {
+            Logger.warn(e, "Could not read bulk sync marker at {}", marker);
+            return 0;
+        }
+    }
+
+    static void markBulkSyncDone(String langCode) {
+        File marker = new File(cacheDir(), BULK_SYNC_DONE_MARKER);
+        try {
+            Files.write(marker.toPath(), langCode.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Logger.warn(e, "Could not write bulk sync marker at {}", marker);
+        }
     }
 
     /** Deletes every local cache file and clears the in-memory cache. */
@@ -226,8 +253,14 @@ public final class CdnUuidCache {
      * Read-only counterpart to {@link #getCdnUrl}: never queues a sync or records a miss. Use
      * from the gameplay image-fetch path, which must not trigger background Scryfall traffic.
      */
-    public static String getCdnUrlIfCached(String scryfallCode, String collectorNum,
+    public static String getCdnUrlIfCached(PaperCard card, String scryfallCode,
                                            String lang, String face, String size) {
+        boolean wantBack = "back".equals(face);
+        String collectorNum = card.getCollectorNumber();
+        if (wantBack && card.getRules().getSplitType() == CardSplitType.Meld) {
+            collectorNum = ImageUtil.getMeldResultCollectorNumber(card);
+            wantBack = false;
+        }
         if (scryfallCode == null || collectorNum == null) return null;
         String setCode = scryfallCode.toLowerCase();
 
@@ -237,7 +270,6 @@ public final class CdnUuidCache {
         LangUuids uuids = resolveWithFallback(cardMap, collectorNum, lang);
         if (uuids == null) return null;
 
-        boolean wantBack = "back".equals(face);
         String uuid = (wantBack && uuids.back != null) ? uuids.back : uuids.front;
         String side = wantBack ? "back" : "front";
         return cdnUrl(uuid, side, size);
@@ -284,7 +316,7 @@ public final class CdnUuidCache {
      * @param collectorNum collector number
      * @param lang preferred language code
      * @param face {@code ""}/{@code "front"} or {@code "back"}
-     * @param size {@code "normal"} or {@code "art_crop"}
+     * @param size {@code "grid"} or {@code "art"}
      */
     public static String getCdnUrl(String scryfallCode, String collectorNum,
                                    String lang, String face, String size) {
@@ -379,11 +411,11 @@ public final class CdnUuidCache {
      *
      * @param uuid Scryfall card UUID
      * @param side {@code "front"} or {@code "back"}
-     * @param size {@code "normal"} or {@code "art_crop"}
+     * @param size {@code "grid"} or {@code "art"}
      */
     public static String cdnUrl(String uuid, String side, String size) {
         return ForgeConstants.URL_SCRYFALL_CDN + size + "/" + side
-                + "/" + uuid.charAt(0) + "/" + uuid.charAt(1) + "/" + uuid + ".jpg";
+                + "/" + uuid.charAt(0) + "/" + uuid.charAt(1) + "/" + uuid + ".webp";
     }
 
     // -------------------------------------------------------------------------
@@ -432,7 +464,7 @@ public final class CdnUuidCache {
      * Conflux's Scryfall set code is "con". Prefix the handful of set codes that collide so their
      * cache files can actually be written; every other set code is untouched.
      */
-    private static final java.util.Set<String> WINDOWS_RESERVED_NAMES = new java.util.HashSet<>(java.util.Arrays.asList(
+    private static final Set<String> WINDOWS_RESERVED_NAMES = new java.util.HashSet<>(java.util.Arrays.asList(
             "con", "prn", "aux", "nul",
             "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
             "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"));

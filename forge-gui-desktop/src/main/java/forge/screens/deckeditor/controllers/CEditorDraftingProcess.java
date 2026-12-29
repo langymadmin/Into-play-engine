@@ -18,14 +18,12 @@
 package forge.screens.deckeditor.controllers;
 
 import forge.Singletons;
-import forge.deck.Deck;
 import forge.deck.DeckGroup;
 import forge.deck.DeckSection;
 import forge.game.GameType;
 import forge.gamemodes.limited.BoosterDraft;
 import forge.gamemodes.limited.IBoosterDraft;
 import forge.gamemodes.limited.IDraftLog;
-import forge.gamemodes.limited.LimitedPlayer;
 import forge.gui.framework.DragCell;
 import forge.gui.framework.FScreen;
 import forge.item.PaperCard;
@@ -39,6 +37,7 @@ import forge.screens.match.controllers.CDetailPicture;
 import forge.toolbox.FOptionPane;
 import forge.util.ItemPool;
 import forge.util.Localizer;
+import forge.util.storage.IStorage;
 
 import java.util.HashSet;
 import java.util.Map.Entry;
@@ -64,6 +63,7 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
     private DragCell draftLogParent = null;
     private boolean saved = false;
     private final Localizer localizer = Localizer.getInstance();
+    private final DraftPicksSections picksSections;
 
     /**
      * Updates the deck editor UI as necessary draft selection mode.
@@ -84,6 +84,7 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
 
         this.setCatalogManager(catalogManager);
         this.setDeckManager(deckManager);
+        picksSections = new DraftPicksSections(deckManager);
     }
 
     /**
@@ -94,6 +95,7 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
      */
     public final void showGui(final IBoosterDraft inBoosterDraft) {
         this.boosterDraft = inBoosterDraft;
+        picksSections.setDraft(inBoosterDraft);
         this.boosterDraft.setLogEntry(this);
         VEditorLog.SINGLETON_INSTANCE.resetNewDraft();
 
@@ -109,8 +111,6 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
      */
     @Override
     protected void onAddItems(Iterable<Entry<PaperCard, Integer>> items, boolean toAlternate) {
-        if (toAlternate) { return; }
-
         // can only draft one at a time, regardless of the requested quantity
         PaperCard card = items.iterator().next().getKey();
 
@@ -124,11 +124,10 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
             card = boosterDraft.getHumanPlayer().pickFromArchdemonCurse(boosterDraft.getHumanPlayer().nextChoice());
         }
 
-        // Verify if card is in the activate pack?
-        this.getDeckManager().addItem(card, 1);
-
         // get next booster pack if we aren't picking again from this pack
-        this.boosterDraft.setChoice(card);
+        DeckSection section = DraftPicksSections.getPickSection(toAlternate);
+        this.boosterDraft.setChoice(card, section);
+        picksSections.refresh();
         showPackToDraft();
     }
 
@@ -155,16 +154,22 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
      */
     @Override
     protected void onRemoveItems(Iterable<Entry<PaperCard, Integer>> items, boolean toAlternate) {
+        if (!toAlternate) {
+            picksSections.move(items);
+        }
     }
 
     @Override
     protected void buildAddContextMenu(EditorContextMenuBuilder cmb) {
         cmb.addMoveItems(localizer.getMessage("lblDraft"), null);
+        cmb.addMoveAlternateItems(localizer.getMessage("lblDraft"), localizer.getMessage("lbltosideboard"));
     }
 
     @Override
     protected void buildRemoveContextMenu(EditorContextMenuBuilder cmb) {
-        // no valid remove options
+        cmb.addMoveItems(localizer.getMessage("lblMove"),
+                localizer.getMessage(picksSections.getDestination() == DeckSection.Main
+                        ? "lblToMainDeck" : "lbltosideboard"));
     }
 
     /**
@@ -196,24 +201,6 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
             pool.add(PaperCard.FAKE_CARD);
         }
         return pool;
-    }
-
-    /**
-     * <p>
-     * getPlayersDeck.
-     * </p>
-     *
-     * @return a {@link forge.deck.Deck} object.
-     */
-    private Deck getPlayersDeck() {
-        final Deck deck = new Deck();
-
-        // add sideboard to deck
-        deck.getOrCreate(DeckSection.Sideboard).addAll(this.getDeckManager().getPool());
-
-        return deck;
-        // Why don't we just do?
-        // return player.getDeck()
     }
 
     /**
@@ -251,41 +238,14 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
         } while(s == null || s.isEmpty());
 
         // Construct computer's decks and save draft
-        final Deck[] computer = this.boosterDraft.getComputerDecks();
-        final LimitedPlayer[] players = this.boosterDraft.getOpposingPlayers();
+        final DeckGroup finishedDraft = ((BoosterDraft) boosterDraft).toDeckGroup(s);
 
-        for(int i = 0; i < computer.length; i++) {
-            Deck deck = computer[i];
-            LimitedPlayer player = players[i];
-
-            deck.setDraftNotes(player.getSerializedDraftNotes());
+        final IStorage<DeckGroup> drafts = FModel.getDecks().getDraft();
+        // A replaced draft's folder can hold more than the new one writes over
+        if (drafts.contains(s)) {
+            drafts.delete(s);
         }
-
-        // Assigned noted stuff to deck from LimitedPlayer
-        final DeckGroup finishedDraft = new DeckGroup(s);
-        final LimitedPlayer player = this.boosterDraft.getHumanPlayer();
-
-        // Why is human deck just imported from LimitedPlayer?
-        //Deck humanDeck = player.getDeck().copyTo(s);
-        // If we do the above, we shouldn't need remove from card pool below
-        Deck humanDeck = (Deck) this.getPlayersDeck().copyTo(s);
-
-        for(PaperCard card : player.getRemovedFromCardPool()) {
-            // This is awkward. We are duplicating the deck construction logic
-            // So we need to remove from the deck twice
-            // This may be problematic for trading cards from your card pool
-            humanDeck.get(DeckSection.Sideboard).remove(card);
-
-            // These cards need to be added to a quest deck if there is an associated quest
-            // Although quest Drafting process happened in #CEditorQuestDraftingProcess
-            // Probably need to make these files closer to each other
-        }
-
-        humanDeck.setDraftNotes(player.getSerializedDraftNotes());
-        finishedDraft.setHumanDeck(humanDeck);
-        finishedDraft.addAiDecks(computer);
-
-        FModel.getDecks().getDraft().add(finishedDraft);
+        drafts.add(finishedDraft);
 
         saved = true;
 
@@ -293,8 +253,17 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
         FScreen.DRAFTING_PROCESS.close();
 
         //open draft pool in Draft Deck Editor right away
-        Singletons.getControl().setCurrentScreen(FScreen.DECK_EDITOR_DRAFT);
-        CDeckEditorUI.SINGLETON_INSTANCE.setEditorController(new CEditorLimited<>(FModel.getDecks().getDraft(), DeckGroup::new, FScreen.DECK_EDITOR_DRAFT, getCDetailPicture()));
+        if (((BoosterDraft) boosterDraft).isCommanderDraft()) {
+            Singletons.getControl().setCurrentScreen(FScreen.DECK_EDITOR_DRAFT);
+            CDeckEditorUI.SINGLETON_INSTANCE.setEditorController(
+                    new CEditorCommanderDraftLimited(FModel.getDecks().getDraft(),
+                            FScreen.DECK_EDITOR_DRAFT, getCDetailPicture()));
+        } else {
+            Singletons.getControl().setCurrentScreen(FScreen.DECK_EDITOR_DRAFT);
+            CDeckEditorUI.SINGLETON_INSTANCE.setEditorController(new CEditorLimited<>(FModel.getDecks().getDraft(), DeckGroup::new, FScreen.DECK_EDITOR_DRAFT, getCDetailPicture()));
+        }
+
+
         CDeckEditorUI.SINGLETON_INSTANCE.getCurrentEditorController().getDeckController().load(null, s);
     }
 
@@ -341,13 +310,13 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
 
         ccAddLabel = this.getBtnAdd().getText();
 
-        if (this.getDeckManager().getPool() == null) { //avoid showing next choice or resetting pool if just switching back to Draft screen
+        if (this.getCatalogManager().getPool() == null) { //avoid showing next choice again when switching back to Draft screen
             this.showChoices(this.boosterDraft.nextChoice());
-            this.getDeckManager().setPool((Iterable<PaperCard>) null);
         }
         else {
             this.showChoices(this.getCatalogManager().getPool());
         }
+        picksSections.refresh();
 
         //Remove buttons
         this.getBtnAdd().setVisible(false);
@@ -355,7 +324,7 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
         this.getBtnRemove().setVisible(false);
         this.getBtnRemove4().setVisible(false);
 
-        this.getCbxSection().setVisible(false);
+        this.getCbxSection().setVisible(true);
 
         VCurrentDeck.SINGLETON_INSTANCE.getPnlHeader().setVisible(false);
 
@@ -392,6 +361,7 @@ public class CEditorDraftingProcess extends ACEditorBase<PaperCard, DeckGroup> i
     public void resetUIChanges() {
         //Re-rename buttons
         this.getBtnAdd().setText(ccAddLabel);
+        this.getCbxSection().setVisible(false);
 
         //Re-add buttons
         this.getBtnAdd4().setVisible(true);

@@ -1,7 +1,6 @@
 package forge.gui.interfaces;
 
 import forge.LobbyPlayer;
-import forge.game.GameState;
 import forge.deck.CardPool;
 import forge.game.GameEntityView;
 import forge.game.GameView;
@@ -16,12 +15,15 @@ import forge.game.player.PlayerView;
 import forge.game.spellability.SpellAbilityView;
 import forge.game.zone.ZoneType;
 import forge.gamemodes.match.DrawOfferMessage;
+import forge.gamemodes.match.Selection;
 import forge.gamemodes.match.YieldUpdate;
 import forge.gamemodes.match.input.InputConfirm;
 import forge.gamemodes.net.DeltaPacket;
+import forge.gui.FThreads;
 import forge.gui.GuiBase;
 import forge.gui.control.PlaybackSpeed;
 import forge.interfaces.IGameController;
+import forge.interfaces.IMacroSystem;
 import forge.item.PaperCard;
 import forge.localinstance.skin.FSkinProp;
 import forge.player.PlayerZoneUpdate;
@@ -39,6 +41,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 
 public interface IGuiGame {
+    int PLANAR_DICE_RESULT_TIMEOUT_MS = 1000;
 
     record OrderResult<T>(List<T> ordered, boolean rememberDecision) implements Serializable {}
 
@@ -86,6 +89,16 @@ public interface IGuiGame {
     }
     void updateButtons(PlayerView owner, String label1, String label2, boolean enable1, boolean enable2, boolean focus1);
 
+    /** Updates buttons while explicitly identifying whether Cancel represents Undo. */
+    default void updateButtons(PlayerView owner, String label1, String label2, boolean enable1, boolean enable2, boolean focus1, boolean undoAvailable) {
+        updateButtons(owner, label1, label2, enable1, enable2, focus1);
+    }
+
+    /** Plays a coin flip animation and blocks until it finishes. No-op by default. */
+    default void showCoinFlip(boolean heads, String caption, boolean waitForTap) {}
+    default void showFlipOntoBattlefield(CardView flipped, CardView target, List<CardView> hit, List<CardView> battlefield, int timesFlipped) {}
+    default void endFlipOntoBattlefield(CardView flipped) {}
+
     void flashIncorrectAction();
     void alertUser();
 
@@ -94,15 +107,15 @@ public interface IGuiGame {
 
     default void updatePlayerControl() {}
 
-    default void enableOverlay() {}
-    default void disableOverlay() {}
-
     void finishGame();
 
     default void showManaPool(PlayerView player) {}
     default void hideManaPool(PlayerView player) {}
 
     default void updateStack() {}
+
+    /** The game was rewound in place by undo: drop any animation/transient UI state tied to the old timeline. Called on the EDT before the refresh. */
+    default void onSnapshotRestored() {}
 
     default void notifyStackAddition(final GameEventSpellAbilityCast event) {}
     default void notifyStackRemoval(final GameEventSpellRemovedFromStack event) {}
@@ -124,12 +137,8 @@ public interface IGuiGame {
     default void updateCards(Iterable<CardView> cards) {}
     default void updateCardsNetSafe(FCollectionView<CardView> cards) { updateCards(isNetGame() ? cards.threadSafeIterable() : cards); }
 
-    void updateRevealedCards(TrackableCollection<CardView> collection);
-
     default void refreshCardDetails(Iterable<CardView> cards) {}
     default void refreshField() {}
-
-    GameState getGamestate();
 
     default void updateManaPool(Iterable<PlayerView> manaPoolUpdate) {}
     default void updateLives(Iterable<PlayerView> livesUpdate) {}
@@ -153,6 +162,12 @@ public interface IGuiGame {
     }
     void message(String message, String title);
 
+    /** Shows a planar die result and returns after the dialog is dismissed. */
+    default boolean showPlanarDiceResult(CardView source, String message, String title) {
+        message(message, title);
+        return true;
+    }
+
     default void showErrorDialog(final String message) {
         showErrorDialog(message, "Error");
     }
@@ -174,6 +189,19 @@ public interface IGuiGame {
         return confirm(c, question, true, InputConfirm.defaultOptions);
     }
     boolean confirm(CardView c, String question, boolean defaultIsYes, List<String> options);
+
+    /** Blocking confirmation showing the host card together with every affected card. */
+    default boolean confirmWithCards(CardView host, List<CardView> affected, String question, boolean defaultIsYes, List<String> options) {
+        return confirm(host, question, defaultIsYes, options);
+    }
+
+    /**
+     * Opens a view of the affected cards for a confirmation that is answered with the prompt buttons.
+     * Calling it again while the view is open must not undo the player hiding it.
+     */
+    default void showAffectedCards(PlayerView owner, CardView host, List<CardView> affected, String question) { }
+
+    default void hideAffectedCards() { }
 
     // returned Object will never be null
     default <T> List<T> getChoices(final String message, final int min, final int max, final List<T> choices) {
@@ -248,8 +276,13 @@ public interface IGuiGame {
 
     List<GameEntityView> chooseEntitiesForEffect(String title, List<? extends GameEntityView> optionList, int min, int max, DelayedReveal delayedReveal);
 
-    // show a list of cards and allow some of them to be moved around and return new list
-    List<CardView> manipulateCardList(String title, final Iterable<CardView> cards, final Iterable<CardView> manipulable, boolean toTop, boolean toBottom, boolean toAnywhere);
+    /**
+     * Lets the player sort some cards of their library into two piles, the top of the library and a second one.
+     *
+     * @param secondPile the zone the second pile goes to, where the library means its bottom
+     * @return all the cards: the top pile, the cards that were not manipulable, and the second pile
+     */
+    List<CardView> manipulateCardList(String title, final Iterable<CardView> cards, final Iterable<CardView> manipulable, ZoneType secondPile);
 
     void setCard(CardView card);
 
@@ -257,23 +290,22 @@ public interface IGuiGame {
 
     default void openZones(PlayerView controller, Collection<ZoneType> zones, Map<PlayerView, Object> players) {}
 
-    void setHighlighted(Iterable<GameEntityView> entities, boolean b);
-
     /**
-     * Mark {@code cards} as selectable and publish the active selection's
-     * minimum / maximum required count for client-side use (e.g.,
-     * select-min hotkeys). A maximum of {@code 0} marks display-only highlighting, for which the GUI opens no zones.
+     * Replaces what the active prompt marks. A selection with a maximum of {@code 0} only highlights its cards, for which
+     * the GUI opens no zones.
      */
-    void setSelectables(Iterable<CardView> cards, int min, int max);
-    void clearSelectables();
+    void setSelection(Selection selection);
+    /**
+     * Whether this GUI lets the player pick stack items as targets by tapping or clicking them in its stack view.
+     * Otherwise targets on the stack are chosen in a dialog. A GUI that forwards the selection to a remote client
+     * returns true only if that client can handle it.
+     */
+    default boolean canPickStackTargets() { return false; }
     boolean isSelecting();
 
-    void setWeaklySelectable(final Iterable<CardView> cards);
-    void clearWeaklySelectable();
-
     /**
-     * Cards revealed to the player for the current prompt, until {@link #hideRevealedCards()}; the GUI chooses how
-     * to display them. Unrelated to {@link #updateRevealedCards}, which records the match's reveal history.
+     * Cards revealed to the player, until {@link #hideRevealedCards()}. The GUI chooses how to display them, and may
+     * keep them in its reveal history.
      */
     default void showRevealedCards(Iterable<CardView> cards) {}
     default void hideRevealedCards() {}
@@ -290,9 +322,6 @@ public interface IGuiGame {
     void awaitNextInput();
     void cancelAwaitNextInput();
 
-    /** Signal to start a client-side elapsed timer for waiting display. */
-    void showWaitingTimer(PlayerView forPlayer, String waitingForPlayerName);
-
     void updateAutoPassPrompt();
 
     void setCurrentPlayer(PlayerView player);
@@ -303,6 +332,8 @@ public interface IGuiGame {
     default void refreshYieldUi(PlayerView player) {}
     /** Apply an authoritative yield-state change. {@link forge.gamemodes.match.AbstractGuiGame} routes to the local {@link forge.interfaces.IGameController}; {@link forge.gamemodes.net.server.RemoteClientGuiGame} forwards over the wire. */
     void applyYieldUpdate(YieldUpdate update);
+    /** Apply the macro state of the current player's controller. A local controller holds its own, so only a netplay client is sent one. */
+    void applyMacroState(IMacroSystem.State state);
 
     /**
      * Apply a delta update packet to the local game state.
@@ -310,6 +341,18 @@ public interface IGuiGame {
      * @param packet the delta packet containing changes
      */
     default void applyDelta(DeltaPacket packet) {}
+
+    /**
+     * Runs input work on the thread that takes this player's answers, so a redraw and an
+     * answer never run at the same time: the EDT, or a remote player's own input thread.
+     */
+    default void invokeInInputThread(final Runnable proc) {
+        FThreads.invokeInEdtLater(proc);
+    }
+
+    default void invokeInInputThreadNowOrLater(final Runnable proc) {
+        FThreads.invokeInEdtNowOrLater(proc);
+    }
 
     /**
      * Blocks the game thread until a synchronized input is done. Answers normally arrive on

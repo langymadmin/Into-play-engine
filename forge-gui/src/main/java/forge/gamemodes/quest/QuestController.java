@@ -19,14 +19,18 @@ package forge.gamemodes.quest;
 
 import java.io.File;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-import com.google.common.collect.Lists;
+import com.google.common.collect.Iterables;
 import com.google.common.eventbus.Subscribe;
 
 import forge.card.CardEdition;
+import forge.card.CardRulesPredicates;
 import forge.deck.Deck;
 import forge.deck.DeckGroup;
+import forge.deck.io.DeckSerializer;
 import forge.game.Game;
 import forge.game.GameFormat;
 import forge.game.event.GameEvent;
@@ -44,6 +48,8 @@ import forge.gamemodes.quest.data.QuestPreferences.DifficultyPrefs;
 import forge.gamemodes.quest.data.QuestPreferences.QPref;
 import forge.gamemodes.quest.data.StarRating;
 import forge.gamemodes.quest.io.QuestChallengeReader;
+import forge.item.PaperCard;
+import forge.item.PaperCardPredicates;
 import forge.item.PreconDeck;
 import forge.localinstance.properties.ForgeConstants;
 import forge.model.FModel;
@@ -56,36 +62,31 @@ import forge.util.storage.StorageBase;
  *
  */
 public class QuestController {
+
     private Game activeGame;
     private QuestData model;
-    // gadgets
 
-    // Utility class to access cards, has access to private fields
-    // Moved some methods there that otherwise would make this class even more
-    // complex
     private QuestUtilCards myCards;
 
     private GameFormatQuest questFormat;
 
     private QuestEvent currentEvent;
 
-    /** The decks. */
     private transient IStorage<Deck> decks;
 
-    private QuestEventDuelManagerInterface duelManager = null;
+    private IQuestEventDuelManager duelManager = null;
     private IStorage<QuestEventChallenge> allChallenges = null;
 
     private QuestBazaarManager bazaar = null;
-
     private QuestPetStorage pets = null;
 
-    // This is used by shop. Had no idea where else to place this
-    private static transient IStorage<PreconDeck> preconManager = null;
+    private static IStorage<PreconDeck> preconManager = null;
+    private static IStorage<PreconDeck> commanderPrecons = null;
+    private static final Map<PreconDeck, Deck> selectorDecks = new IdentityHashMap<>();
+    private static IStorage<PreconDeck> commanderShopPrecons = null;
 
     private transient IStorage<DeckGroup> draftDecks;
 
-
-    /** The Constant RANK_TITLES. */
     public static final String[] RANK_TITLES = new String[] { "Level 0 - Confused Wizard", "Level 1 - Mana Mage",
             "Level 2 - Death by Megrim", "Level 3 - Shattered the Competition", "Level 4 - Black Knighted",
             "Level 5 - Shockingly Good", "Level 6 - Regressed into Timmy", "Level 7 - Loves Blue Control",
@@ -97,10 +98,17 @@ public class QuestController {
             "What Do You Do With The Other Hand?", "Freelance Sorcerer, Works Weekends",
             "Should We Hire Commentators?", "Saltblasted For Your Talent", "Serra Angel Is Your Girlfriend", };
 
-    /** */
     public static final int MAX_PET_SLOTS = 2;
 
-    public QuestController() {
+    public QuestController() {}
+
+    public Predicate<PaperCard> isVariantAllowed = PaperCardPredicates.fromRules(CardRulesPredicates.IS_ATTRACTION
+            .or(CardRulesPredicates.IS_STICKER_SHEET).or(CardRulesPredicates.IS_CONTRAPTION));
+
+    public Stream<PaperCard> getAllAllowedCards() {
+        Stream<PaperCard> common = FModel.getMagicDb().getCommonCards().streamAllCards();
+        Stream<PaperCard> variantCards = FModel.getMagicDb().getVariantCards().streamAllCards().filter(isVariantAllowed);;
+        return Stream.concat(common, variantCards);
     }
 
     /**
@@ -111,7 +119,7 @@ public class QuestController {
      */
     public void selectPet(Integer slot, String name) {
         if (this.model != null) {
-                this.model.getPetSlots().put(slot, name);
+            this.model.getPetSlots().put(slot, name);
         }
     }
 
@@ -120,7 +128,6 @@ public class QuestController {
             this.model.setMatchLength(Integer.parseInt(len));
         }
     }
-
     public int getMatchLength() {
         return this.model == null ? 3 : this.model.getMatchLength();
     }
@@ -145,7 +152,7 @@ public class QuestController {
     }
 
     // Set the card's custom rating to N stars
-    public void SetRating(String name, String edition, int n) {
+    public void setRating(String name, String edition, int n) {
         StarRating r = new StarRating();
         r.Name = name;
         r.Edition = edition;
@@ -186,8 +193,7 @@ public class QuestController {
      * @return GameFormatQuest, the game format (if persistent).
      */
     public GameFormatQuest getFormat() {
-
-        return (getWorldFormat() == null ? this.questFormat : getWorldFormat());
+        return getWorldFormat() == null ? this.questFormat : getWorldFormat();
     }
 
     /**
@@ -222,16 +228,89 @@ public class QuestController {
                 @Override
                 protected PreconDeck getPreconDeckFromSections(Map<String, List<String>> sections) {
                     PreconDeck result = super.getPreconDeckFromSections(sections);
-                    preconDeals.put(result.getName(), new SellRules(sections.get("shop")));
+                    preconDeals.put(result, new SellRules(sections.get("shop")));
                     return result;
                 }
             });
         }
-        return QuestController.preconManager;
+        return preconManager;
     }
-    private final static Map<String, SellRules> preconDeals = new TreeMap<>();
+
+    /** All commander precons. The same read builds the normal deck selectors' decks, so the folder is read once. */
+    public static IStorage<PreconDeck> getCommanderPrecons() {
+        if (null == commanderPrecons) {
+            commanderPrecons = new StorageBase<>("Commander Precon decks", new PreconDeck.Reader(new File(ForgeConstants.COMMANDER_PRECON_DIR)) {
+                @Override
+                protected PreconDeck read(final File file) {
+                    final PreconDeck result = super.read(file);
+                    // deck lists fall back to this date when the file names no release
+                    selectorDecks.get(result).setLastModified(file.lastModified());
+                    return result;
+                }
+
+                @Override
+                protected PreconDeck getPreconDeckFromSections(Map<String, List<String>> sections) {
+                    PreconDeck result = super.getPreconDeckFromSections(sections);
+                    // the lobby writes sleeves and variant sections into the deck it is given,
+                    // so the deck selectors get their own deck, built from the same text
+                    selectorDecks.put(result, DeckSerializer.fromSections(sections));
+                    if (sections.containsKey("shop")) {
+                        preconDeals.put(result, new SellRules(sections.get("shop")));
+                    }
+                    return result;
+                }
+            });
+        }
+        return commanderPrecons;
+    }
+
+    /** The deck the normal deck selectors show for a commander precon. */
+    public static Deck getCommanderPreconSelectorDeck(final PreconDeck precon) {
+        return selectorDecks.get(precon);
+    }
+
+    public static IStorage<PreconDeck> getCommanderShopPrecons() {
+        if (null == commanderShopPrecons) {
+            // the folder also holds commander precons the quest shop does not sell
+            final Map<String, PreconDeck> shopDecks = new TreeMap<>();
+            final IStorage<PreconDeck> precons = getCommanderPrecons();
+            for (final String key : precons.getItemNames()) {
+                final PreconDeck precon = precons.get(key);
+                if (preconDeals.containsKey(precon)) {
+                    shopDecks.put(key, precon);
+                }
+            }
+            commanderShopPrecons = new StorageBase<>("Quest shop commander decks", ForgeConstants.COMMANDER_PRECON_DIR, shopDecks);
+        }
+        return commanderShopPrecons;
+    }
+
+    public static Iterable<PreconDeck> getAllShopPrecons() {
+        return Iterables.concat(getPrecons(), getCommanderShopPrecons());
+    }
+
+    public static PreconDeck getShopPrecon(final String name) {
+        final PreconDeck precon = getPrecons().get(name);
+        if (precon != null) {
+            return precon;
+        }
+        final PreconDeck commanderPrecon = getCommanderShopPrecons().get(name);
+        if (commanderPrecon != null) {
+            return commanderPrecon;
+        }
+        // older saves name commander precons without the " [SET] [YEAR]" suffix
+        final String prefix = name + " [";
+        return getCommanderShopPrecons().find(d -> d.getName().startsWith(prefix));
+    }
+    // keyed by the deck itself, so a quest precon and a commander precon that share a name keep their own rules
+    private final static Map<PreconDeck, SellRules> preconDeals = new IdentityHashMap<>();
     public static SellRules getPreconDeals(PreconDeck deck) {
-        return preconDeals.get(deck.getName());
+        return preconDeals.get(deck);
+    }
+
+    /** The quest that is loaded, or null. */
+    public QuestData getLoadedQuest() {
+        return model;
     }
 
     /**
@@ -282,16 +361,18 @@ public class QuestController {
      *      starting world
      * @param userPrefs
      *      user preferences
+     * @return whether the player's exclusions left cards out of the starting deck, for the caller to say so
      */
-    public void newGame(final String name, final int difficulty, final QuestMode mode,
+    public boolean newGame(final String name, final int difficulty, final QuestMode mode,
             final GameFormat formatPrizes, final boolean allowSetUnlocks,
             final Deck startingCards, final GameFormat formatStartingPool,
             final String startingWorld, final StartingPoolPreferences userPrefs,
             DeckConstructionRules dcr) {
-
         this.load(new QuestData(name, difficulty, mode, formatPrizes, allowSetUnlocks, startingWorld, dcr)); // pass awards and unlocks here
 
+        boolean startingDeckChanged = false;
         if (startingCards != null) {
+            startingDeckChanged = QuestUtilCards.hasHiddenCards(startingCards);
             this.myCards.addDeck(startingCards);
         } else {
             this.myCards.setupNewGameCardPool(formatStartingPool, difficulty, userPrefs);
@@ -301,6 +382,7 @@ public class QuestController {
 
         // Reset starting cards here.
         this.myCards.resetNewList();
+        return startingDeckChanged;
     }
 
     /**
@@ -311,12 +393,11 @@ public class QuestController {
     public String getRank() {
         return getRank(getLevel());
     }
-
     public String getRank(int level) {
-        if (level >= QuestController.RANK_TITLES.length) {
-            level = QuestController.RANK_TITLES.length - 1;
+        if (level >= RANK_TITLES.length) {
+            level = RANK_TITLES.length - 1;
         }
-        return QuestController.RANK_TITLES[level];
+        return RANK_TITLES[level];
     }
 
     public int getLevel() {
@@ -418,7 +499,7 @@ public class QuestController {
      *
      * @return the event manager
      */
-    public QuestEventDuelManagerInterface getDuelsManager() {
+    public IQuestEventDuelManager getDuelsManager() {
         if (this.duelManager == null) {
             resetDuelsManager();
         }
@@ -447,7 +528,7 @@ public class QuestController {
 
         //Use a variant specialized duel manager if this is a variant quest
         if (FModel.getQuest() != null && FModel.getQuest().getDeckConstructionRules() != null) {
-            switch(FModel.getQuest().getDeckConstructionRules()){
+            switch (FModel.getQuest().getDeckConstructionRules()) {
                 case Default: break;
                 case Commander: this.duelManager = new QuestEventCommanderDuelManager(); return;
             }
@@ -456,13 +537,10 @@ public class QuestController {
         if (world != null) {
             if (world.getName().equals(QuestWorld.STANDARDWORLDNAME)) {
                 this.duelManager = new QuestEventLDADuelManager(FModel.getFormats().getStandard());
-                return;
             } else if (world.getName().equals(QuestWorld.PIONEERWORLDNAME)) {
                 this.duelManager = new QuestEventLDADuelManager(FModel.getFormats().getPioneer());
-                return;
             }else if (world.getName().equals(QuestWorld.MODERNWORLDNAME)) {
                 this.duelManager = new QuestEventLDADuelManager(FModel.getFormats().getModern());
-                return;
             }else if (world.isCustom()) {
                 path = world.getDuelsDir() == null ? ForgeConstants.DEFAULT_DUELS_DIR : ForgeConstants.USER_QUEST_WORLD_DIR + world.getDuelsDir();
                 this.duelManager = new QuestEventDuelManager(new File(path));
@@ -493,7 +571,6 @@ public class QuestController {
         String path = ForgeConstants.DEFAULT_CHALLENGES_DIR;
 
         if (world != null) {
-
             if (world.getName().equals(QuestWorld.STANDARDWORLDNAME)) {
                 QuestChallengeGenerator gen = new QuestChallengeGenerator(FModel.getFormats().getStandard());
                 allChallenges = gen.generateChallenges();
@@ -507,7 +584,6 @@ public class QuestController {
             } else {
                 path = world.getChallengesDir() == null ? ForgeConstants.DEFAULT_CHALLENGES_DIR : ForgeConstants.QUEST_WORLD_DIR + world.getChallengesDir();
             }
-
         }
 
         this.allChallenges = new StorageBase<>("Quest Challenges", new QuestChallengeReader(new File(path)));
@@ -629,7 +705,7 @@ public class QuestController {
     }
 
     public List<CardEdition> getAvailableLandSets() {
-        List<String> availableEditionCodes = questFormat != null ? questFormat.getAllowedSetCodes() : Lists.newArrayList(FModel.getMagicDb().getEditions().getItemNames());
+        Collection<String> availableEditionCodes = questFormat != null ? questFormat.getAllowedSetCodes() : FModel.getMagicDb().getEditions().getItemNames();
         CardEdition.Collection editions = FModel.getMagicDb().getEditions();
         return availableEditionCodes.stream()
                 .map(editions::get)
@@ -645,7 +721,7 @@ public class QuestController {
         model.currentDeck = s;
     }
 
-    public DeckConstructionRules getDeckConstructionRules(){
+    public DeckConstructionRules getDeckConstructionRules() {
         if (model == null) {
             return null;
         }

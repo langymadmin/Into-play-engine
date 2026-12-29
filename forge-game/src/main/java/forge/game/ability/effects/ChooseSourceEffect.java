@@ -12,6 +12,7 @@ import forge.game.card.CardLists;
 import forge.game.player.Player;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
+import forge.game.spellability.TargetChoices;
 import forge.game.zone.ZoneType;
 import forge.util.Lang;
 import forge.util.Localizer;
@@ -61,10 +62,12 @@ public class ChooseSourceEffect extends SpellAbilityEffect {
                     if (!stackSources.contains(c)) {
                         referencedSources.add((Card) c);
                     }
+                } else if (c instanceof CardCollectionView group) { // e.g. all attackers
+                    referencedSources.addAll(group);
                 }
             }
-            if (siSpellAbility.getTargetCard() != null) {
-                referencedSources.add(siSpellAbility.getTargetCard());
+            for (TargetChoices targets : siSpellAbility.getAllTargetChoices()) {
+                referencedSources.addAll(targets.getTargetCards());
             }
             for (Object c : siSpellAbility.getReplacingObjects().values()) {
                 if (c instanceof Card) {
@@ -80,12 +83,6 @@ public class ChooseSourceEffect extends SpellAbilityEffect {
             stackSources = CardLists.getValidCards(stackSources, sa.getParam("Choices"), host.getController(), host, sa);
             referencedSources = CardLists.getValidCards(referencedSources, sa.getParam("Choices"), host.getController(), host, sa);
             commandZoneSources = CardLists.getValidCards(commandZoneSources, sa.getParam("Choices"), host.getController(), host, sa);
-        }
-        if (sa.hasParam("TargetControls")) {
-            permanentSources = CardLists.filterControlledBy(permanentSources, tgtPlayers.get(0));
-            stackSources = CardLists.filterControlledBy(stackSources, tgtPlayers.get(0));
-            referencedSources = CardLists.filterControlledBy(referencedSources, tgtPlayers.get(0));
-            commandZoneSources = CardLists.filterControlledBy(commandZoneSources, tgtPlayers.get(0));
         }
 
         Card divPermanentSources = new Card(-1, game);
@@ -126,6 +123,9 @@ public class ChooseSourceEffect extends SpellAbilityEffect {
             }
             final CardCollection chosen = new CardCollection();
             for (int i = 0; i < validAmount; i++) {
+                if (!hasSourceLeft(sourcesToChooseFrom)) {
+                    break;
+                }
                 final String choiceTitle = sa.hasParam("ChoiceTitle") ? sa.getParam("ChoiceTitle") : Localizer.getInstance().getMessage("lblChooseSource") + " ";
                 Card o = null;
                 do {
@@ -139,5 +139,18 @@ public class ChooseSourceEffect extends SpellAbilityEffect {
                 host.addRemembered(chosen);
             }
         }
+    }
+
+    /**
+     * The pool also holds the "--PERMANENTS:--" style section headers, which cannot be picked and are never
+     * removed, so an empty pool is not the same as one with nothing left to choose.
+     */
+    private static boolean hasSourceLeft(final CardCollectionView pool) {
+        for (final Card c : pool) {
+            if (!c.getName().startsWith("--")) {
+                return true;
+            }
+        }
+        return false;
     }
 }

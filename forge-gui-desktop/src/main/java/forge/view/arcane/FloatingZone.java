@@ -631,6 +631,7 @@ public class FloatingZone extends FloatingCardArea {
     @Override
     protected void doRefresh() {
         List<CardPanel> cardPanels = new ArrayList<>();
+        boolean anyViewable = false;
 
         for (final CardView card : getCards()) {
             CardPanel cardPanel = getCardPanel(card.getId());
@@ -647,8 +648,16 @@ public class FloatingZone extends FloatingCardArea {
                 }
             }
             cardPanels.add(cardPanel);
+            anyViewable |= getMatchUI().mayView(card);
+        }
+        // When only some cards in a zone are revealed, dim the un-revealed ones which render as blank cards
+        for (final CardPanel panel : cardPanels) {
+            panel.setDimmed(anyViewable && !getMatchUI().mayView(panel.getCard()));
         }
         setCardPanels(cardPanels);
+        // Re-apply badges so the numbering tracks the live panel order while Ctrl is held;
+        // dispatchHotkey alone only fires on Ctrl press/release, not on intra-hold refreshes.
+        assignOwnHotkeyDigits(!ctrlHeld);
         final int shown = cardPanels.size();
         final int total = player.getZoneSize(zone);
         if (!filter.isEmpty() && shown < total) {
@@ -745,6 +754,7 @@ public class FloatingZone extends FloatingCardArea {
     }
 
     private static boolean hotkeyDispatcherInstalled;
+    private static boolean ctrlHeld;
 
     private static void ensureHotkeyDispatcherInstalled() {
         if (hotkeyDispatcherInstalled) return;
@@ -755,13 +765,11 @@ public class FloatingZone extends FloatingCardArea {
 
     private static boolean dispatchHotkey(final KeyEvent e) {
         if (e.getKeyCode() == KeyEvent.VK_CONTROL) {
+            if (e.getID() == KeyEvent.KEY_PRESSED) ctrlHeld = true;
+            else if (e.getID() == KeyEvent.KEY_RELEASED) ctrlHeld = false;
             for (final FloatingZone fz : floatingAreas.values()) {
                 if (!fz.isVisible()) continue;
-                if (e.getID() == KeyEvent.KEY_RELEASED) {
-                    fz.assignOwnHotkeyDigits(true);
-                } else if (e.getID() == KeyEvent.KEY_PRESSED) {
-                    fz.assignOwnHotkeyDigits(false);
-                }
+                fz.assignOwnHotkeyDigits(!ctrlHeld);
             }
         }
         if (e.getID() != KeyEvent.KEY_PRESSED) return false;
@@ -782,8 +790,8 @@ public class FloatingZone extends FloatingCardArea {
         if (digit == 0) {
             // Ctrl+0: auto-pick the first N selectables that haven't been picked yet.
             // Selection progress is tracked client-side via the highlighted set — both
-            // InputSelectTargets and InputSelectManyBase call setHighlighted(true/false)
-            // on add/remove, so highlighted ∩ selectable == cards picked so far.
+            // InputSelectTargets and InputSelectManyBase mark each pick as chosen in their
+            // selection, so highlighted ∩ selectable == cards picked so far.
             // Batched into one selectCard so the server processes atomically — separate
             // messages race (a thread spawned per message).
             for (final FloatingZone fz : new ArrayList<>(floatingAreas.values())) {

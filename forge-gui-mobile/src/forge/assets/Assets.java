@@ -16,13 +16,13 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.TextureData;
-import com.badlogic.gdx.graphics.g2d.Animation;
-import com.badlogic.gdx.graphics.g2d.BitmapFont;
-import com.badlogic.gdx.graphics.g2d.ParticleEffect;
-import com.badlogic.gdx.graphics.g2d.TextureAtlas;
-import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.graphics.g2d.*;
+import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
+import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGeneratorLoader;
+import com.badlogic.gdx.graphics.g2d.freetype.FreetypeFontLoader;
 import com.badlogic.gdx.graphics.glutils.FrameBuffer;
 import com.badlogic.gdx.utils.Disposable;
+import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.github.tommyettinger.textra.Font;
 import forge.Forge;
@@ -33,6 +33,7 @@ import forge.localinstance.properties.ForgeConstants;
 import forge.localinstance.skin.FSkinProp;
 
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -83,6 +84,7 @@ public class Assets implements Disposable {
 
     private MemoryTrackingAssetManager manager;
     private HashMap<Integer, FSkinFont> fonts;
+    private HashMap<Integer, FSkinFont> cardFonts; //the fonts of the card image renderer, made when first needed
     private LinkedHashMap<String, FImageComplex> cardArtCache;
     private HashMap<String, FImage> avatarImages;
     private HashMap<String, FSkinImageInterface> manaImages;
@@ -94,18 +96,31 @@ public class Assets implements Disposable {
     private HashMap<Integer, TextureRegion> borders;
     private HashMap<Integer, TextureRegion> deckbox;
     private HashMap<Integer, TextureRegion> cursor;
-    private ObjectMap<Integer, BitmapFont> counterFonts;
     private ObjectMap<String, Texture> fallback_skins;
     private ObjectMap<String, Texture> tmxMap;
     private Texture defaultImage, blackTexture;
     private TextureParameter textureParameter;
     private ObjectMap<String, Font> textrafonts;
-    private int cFB = 0, cFBVal = 0, cTM = 0, cTMVal = 0, cSF = 0, cSFVal = 0, cCF = 0, cCFVal = 0;
-    private Texture whiteTexture, backdropTexture, grayTexture, holofoil, miniMapTexture;
+    private int cFB = 0, cTM = 0, cSF = 0, cCF = 0, cSFVersion = -1;
+    private long cFBVal = 0, cTMVal = 0, cSFVal = 0, cCFVal = 0;
+    private Texture whiteTexture, backdropTexture, grayTexture, holofoil, miniMapTexture, coinHead, coinTail;
     private FrameBuffer cardFrameBuffer, itemFrameBuffer;
     private GifAnimation gifAnimation;
     private boolean isDisposed = false;
     private int miniMapID;
+    private String transformAtlasPath;
+    private TextureAtlas transformAtlas;
+    private boolean transformAtlasFailed;
+    private String setLogoAtlasPath;
+    private TextureAtlas setLogoAtlas;
+    private boolean setLogoAtlasFailed;
+    private String topMenuAtlasPath;
+    private TextureAtlas topMenuAtlas;
+    private boolean topMenuAtlasFailed;
+    private static final String COUNTER_FONT_FILE = "Roboto-Bold.ttf";
+    private static final String COUNTER_FONT_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890./-+:'!—";
+
+    private FileHandle counterFontHandle; // cached
 
     private Assets() {
         String titleFilename = Forge.isLandscapeMode() ? "title_bg_lq.png" : "title_bg_lq_portrait.png";
@@ -129,15 +144,11 @@ public class Assets implements Disposable {
 
     @Override
     public void dispose() {
+        SetLogos.clear();
         if (isDisposed) {
             return;
         }
         isDisposed = true;
-        if (counterFonts != null) {
-            for (BitmapFont bitmapFont : counterFonts.values())
-                Forge.safeDispose(bitmapFont);
-            counterFonts.clear();
-        }
         if (fallback_skins != null) {
             for (Texture texture : fallback_skins.values())
                 Forge.safeDispose(texture);
@@ -154,8 +165,8 @@ public class Assets implements Disposable {
             textrafonts.clear();
         }
         Forge.safeDispose(
-            defaultImage, blackTexture, whiteTexture, backdropTexture, grayTexture,
-            cardFrameBuffer, itemFrameBuffer, gifAnimation, miniMapTexture);
+            defaultImage, blackTexture, whiteTexture, backdropTexture, grayTexture, coinHead, coinTail,
+            cardFrameBuffer, itemFrameBuffer, gifAnimation, miniMapTexture, transformAtlas, topMenuAtlas, setLogoAtlas);
         if (cardArtCache != null)
             cardArtCache.clear();
         if (avatarImages != null)
@@ -180,7 +191,44 @@ public class Assets implements Disposable {
             cursor.clear();
         if (fonts != null)
             fonts.clear();
+        if (cardFonts != null)
+            cardFonts.clear();
         Forge.safeDispose(manager);
+    }
+
+    public BitmapFont getCounterFont(int fontSize) {
+        if (fontSize <= 0) {
+            return null;
+        }
+
+        // faux key only for storing different font size params with the same ttf font
+        final String key = "Roboto-Bold-" + fontSize + ".ttf";
+
+        // Fast path: already loaded, no file system lookups
+        if (manager().isLoaded(key, BitmapFont.class)) {
+            return manager().get(key, BitmapFont.class);
+        }
+
+        // Resolve the TTF only once
+        if (counterFontHandle == null || !counterFontHandle.exists()) {
+            counterFontHandle = getFileHandle(ForgeConstants.COMMON_FONTS_DIR + "/" + COUNTER_FONT_FILE);
+            if (counterFontHandle == null || !counterFontHandle.exists()) {
+                counterFontHandle = null;
+                return null; // caller should fall back to a default font ideally
+            }
+        }
+
+        FreetypeFontLoader.FreeTypeFontLoaderParameter param = new FreetypeFontLoader.FreeTypeFontLoaderParameter();
+        param.fontFileName = counterFontHandle.path();
+        param.fontParameters.size = fontSize;
+        param.fontParameters.characters = COUNTER_FONT_CHARS;
+        param.fontParameters.minFilter = Texture.TextureFilter.Linear;
+        param.fontParameters.magFilter = Texture.TextureFilter.Linear;
+        param.fontParameters.hinting = FreeTypeFontGenerator.Hinting.AutoMedium;
+
+        manager().load(key, BitmapFont.class, param);
+        manager().finishLoadingAsset(key);
+        return manager().get(key, BitmapFont.class);
     }
 
     public GifAnimation getGifAnimation() {
@@ -202,6 +250,7 @@ public class Assets implements Disposable {
             gifAnimation.stop();
     }
 
+    /** Makes a new buffer on each call, the caller owns it and has to dispose it: disposing its color texture leaves the FBO behind. */
     public FrameBuffer getItemFrameBuffer(final int w, final int h, boolean isCard) {
         FrameBuffer buffer = isCard ? cardFrameBuffer : itemFrameBuffer;
         if (buffer == null) {
@@ -217,7 +266,18 @@ public class Assets implements Disposable {
 
     public MemoryTrackingAssetManager manager() {
         if (manager == null) {
-            manager = new MemoryTrackingAssetManager(new HybridFileHandleResolver());
+            HybridFileHandleResolver resolver = new HybridFileHandleResolver();
+            manager = new MemoryTrackingAssetManager(resolver);
+            manager.setLoader(Texture.class, new GreyscaleTextureLoader(resolver));
+            manager.setLoader(FreeTypeFontGenerator.class, new FreeTypeFontGeneratorLoader(resolver));
+            manager.setLoader(BitmapFont.class, ".ttf", new FreetypeFontLoader(resolver));
+            manager.setErrorListener((asset, throwable) -> {
+                if (ImageCache.handleAssetLoadError(asset.fileName, asset.type, throwable)) {
+                    return;
+                }
+                // Preserve the existing fail-fast behavior for unrelated assets.
+                throw new GdxRuntimeException("Error loading asset: " + asset.fileName, throwable);
+            });
         }
         return manager;
     }
@@ -226,6 +286,12 @@ public class Assets implements Disposable {
         if (fonts == null)
             fonts = new HashMap<>();
         return fonts;
+    }
+
+    public HashMap<Integer, FSkinFont> cardFonts() {
+        if (cardFonts == null)
+            cardFonts = new HashMap<>();
+        return cardFonts;
     }
 
     public LinkedHashMap<String, FImageComplex> cardArtCache() {
@@ -301,12 +367,6 @@ public class Assets implements Disposable {
         return cursor;
     }
 
-    public ObjectMap<Integer, BitmapFont> counterFonts() {
-        if (counterFonts == null)
-            counterFonts = new ObjectMap<>();
-        return counterFonts;
-    }
-
     public ObjectMap<String, Texture> fallback_skins() {
         if (fallback_skins == null)
             fallback_skins = new ObjectMap<String, Texture>() {
@@ -360,7 +420,7 @@ public class Assets implements Disposable {
             return getBlackTexture();
         }
 
-        //internal path can be inside apk or jar..
+        // internal path can be inside apk or jar..
         if (!FileType.Absolute.equals(file.type()) || file.path().contains("fallback_skin")) {
             Texture f = fallback_skins().get(file.path());
             if (f == null) {
@@ -369,16 +429,30 @@ public class Assets implements Disposable {
             }
             return f;
         }
+
         Texture t = manager().get(file.path(), Texture.class, false);
+
         if (t == null) {
-            if (is2D)
-                manager().load(file.path(), Texture.class, new TextureParameter());
-            else
-                manager().load(file.path(), Texture.class, getTextureFilter());
+            TextureParameter filters = is2D ? new TextureParameter() : copyTextureParameter(getTextureFilter());
+            if (GuiBase.isIOS()) {
+                filters.textureData = TextureData.Factory.loadFromFile(file, filters.format, filters.genMipMaps);
+            }
+            manager().load(file.path(), Texture.class, filters);
             manager().finishLoadingAsset(file.path());
             t = manager().get(file.path(), Texture.class);
         }
         return t;
+    }
+
+    private TextureParameter copyTextureParameter(TextureParameter source) {
+        TextureParameter copy = new TextureParameter();
+        copy.format = source.format;
+        copy.genMipMaps = source.genMipMaps;
+        copy.minFilter = source.minFilter;
+        copy.magFilter = source.magFilter;
+        copy.wrapU = source.wrapU;
+        copy.wrapV = source.wrapV;
+        return copy;
     }
 
     public ParticleEffect getEffect(FileHandle file) {
@@ -443,19 +517,159 @@ public class Assets implements Disposable {
     }
 
     public Texture getWhiteTexture() {
-        return setTexture(whiteTexture, Color.WHITE, 1f);
+        if (whiteTexture == null)
+            whiteTexture = setTexture(whiteTexture, Color.WHITE, 1f);
+        return whiteTexture;
     }
 
     public Texture getBackropTexture() {
-        return setTexture(backdropTexture, Color.BLACK, 0.5f);
+        if (backdropTexture == null)
+            backdropTexture = setTexture(backdropTexture, Color.BLACK, 0.5f);
+        return backdropTexture;
     }
 
     public Texture getGrayTexture() {
-        return setTexture(grayTexture, Color.DARK_GRAY, 0.5f);
+        if (grayTexture == null)
+            grayTexture = setTexture(grayTexture, Color.DARK_GRAY, 0.5f);
+        return grayTexture;
     }
 
     private Texture getBlackTexture() {
-        return setTexture(blackTexture, Color.BLACK, 1f);
+        if (blackTexture == null)
+            blackTexture = setTexture(blackTexture, Color.BLACK, 1f);
+        return blackTexture;
+    }
+
+    public Texture getCoinHead() {
+        if (coinHead == null) {
+            coinHead = getTexture(getDefaultSkinFile("coin_heads.png"));
+        }
+        return coinHead;
+    }
+
+    public Texture getCoinTail() {
+        if (coinTail == null) {
+            coinTail = getTexture(getDefaultSkinFile("coin_tails.png"));
+        }
+        return coinTail;
+    }
+
+    public TextureAtlas getTransformAtlas() {
+        if (isDisposed || transformAtlasFailed)
+            return null;
+        try {
+            if (transformAtlasPath == null && transformAtlas == null) {
+                FileHandle file = getDefaultSkinFile("sprite_transform.atlas");
+                if (file == null || !file.exists()) {
+                    transformAtlasFailed = true;
+                    return null;
+                }
+                if (FileType.Absolute.equals(file.type())) {
+                    transformAtlasPath = file.path();
+                } else { //inside an apk or jar, the asset manager can't see it
+                    transformAtlas = new TextureAtlas(file);
+                    smoothAtlas(transformAtlas);
+                }
+            }
+            if (transformAtlas != null)
+                return transformAtlas;
+            TextureAtlas atlas = manager().get(transformAtlasPath, TextureAtlas.class, false);
+            if (atlas == null) {
+                manager().load(transformAtlasPath, TextureAtlas.class);
+                manager().finishLoadingAsset(transformAtlasPath);
+                atlas = manager().get(transformAtlasPath, TextureAtlas.class);
+                smoothAtlas(atlas);
+            }
+            return atlas;
+        } catch (Exception e) {
+            transformAtlasFailed = true;
+            System.err.println("Failed to load sprite_transform.atlas: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** Icons of the match screen's top menu in the compact layout: topmenu.atlas next to sprite_transform.atlas in the default skin folder. */
+    public TextureAtlas getTopMenuAtlas() {
+        if (isDisposed || topMenuAtlasFailed)
+            return null;
+        try {
+            if (topMenuAtlasPath == null && topMenuAtlas == null) {
+                FileHandle file = getDefaultSkinFile("topmenu.atlas");
+                if (file == null || !file.exists()) {
+                    topMenuAtlasFailed = true;
+                    return null;
+                }
+                if (FileType.Absolute.equals(file.type())) {
+                    topMenuAtlasPath = file.path();
+                } else { //inside an apk or jar, the asset manager can't see it
+                    topMenuAtlas = new TextureAtlas(file);
+                    smoothAtlas(topMenuAtlas);
+                }
+            }
+            if (topMenuAtlas != null)
+                return topMenuAtlas;
+            TextureAtlas atlas = manager().get(topMenuAtlasPath, TextureAtlas.class, false);
+            if (atlas == null) {
+                manager().load(topMenuAtlasPath, TextureAtlas.class);
+                manager().finishLoadingAsset(topMenuAtlasPath);
+                atlas = manager().get(topMenuAtlasPath, TextureAtlas.class);
+                smoothAtlas(atlas);
+            }
+            return atlas;
+        } catch (Exception e) {
+            topMenuAtlasFailed = true;
+            System.err.println("Failed to load topmenu.atlas: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** Single colour logos of the sets, named by set code: setlogo.atlas next to sprite_transform.atlas in the default skin folder. */
+    public TextureAtlas getSetLogoAtlas() {
+        if (isDisposed || setLogoAtlasFailed)
+            return null;
+        try {
+            if (setLogoAtlasPath == null && setLogoAtlas == null) {
+                FileHandle file = getDefaultSkinFile("setlogo.atlas");
+                if (file == null || !file.exists()) {
+                    setLogoAtlasFailed = true;
+                    return null;
+                }
+                if (FileType.Absolute.equals(file.type())) {
+                    setLogoAtlasPath = file.path();
+                } else { //inside an apk or jar, the asset manager can't see it
+                    setLogoAtlas = new TextureAtlas(file);
+                    smoothSetLogoAtlas(setLogoAtlas);
+                }
+            }
+            if (setLogoAtlas != null)
+                return setLogoAtlas;
+            TextureAtlas atlas = manager().get(setLogoAtlasPath, TextureAtlas.class, false);
+            if (atlas == null) {
+                manager().load(setLogoAtlasPath, TextureAtlas.class);
+                manager().finishLoadingAsset(setLogoAtlasPath);
+                atlas = manager().get(setLogoAtlasPath, TextureAtlas.class);
+                smoothSetLogoAtlas(atlas);
+            }
+            return atlas;
+        } catch (Exception e) {
+            setLogoAtlasFailed = true;
+            System.err.println("Failed to load setlogo.atlas: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * The logos are drawn far smaller than they are in the atlas, so they always need its mipmaps, even without the
+     * texture filtering setting: picking single pixels makes their edges jagged.
+     */
+    private void smoothSetLogoAtlas(TextureAtlas atlas) {
+        for (Texture t : atlas.getTextures())
+            t.setFilter(Texture.TextureFilter.MipMapLinearLinear, Texture.TextureFilter.Linear);
+    }
+
+    private void smoothAtlas(TextureAtlas atlas) {
+        for (Texture t : atlas.getTextures())
+            t.setFilter(getTextureFilter().minFilter, getTextureFilter().magFilter);
     }
 
     public Texture getHolofoil() {
@@ -579,8 +793,8 @@ public class Assets implements Disposable {
     }
 
     public class MemoryTrackingAssetManager extends AssetManager {
-        private int currentMemory;
-        private Map<String, Integer> memoryPerFile;
+        private long currentMemory;
+        private Map<String, Long> memoryPerFile;
 
         public MemoryTrackingAssetManager(FileHandleResolver resolver) {
             super(resolver);
@@ -590,22 +804,22 @@ public class Assets implements Disposable {
         }
 
         @SuppressWarnings("unchecked")
-        private int calculateTextureSize(AssetManager assetManager, String fileName, Class<?> type) {
+        private long calculateTextureSize(AssetManager assetManager, String fileName, Class<?> type) {
             if (!Forge.showFPS)
                 return 0;
             Texture texture = (Texture) assetManager.get(fileName, type);
             TextureData textureData = texture.getTextureData();
-            int textureSize = textureData.getWidth() * textureData.getHeight();
+            long textureSize = (long) textureData.getWidth() * textureData.getHeight();
             if (Forge.isTextureFilteringEnabled())
                 textureSize = textureSize + (textureSize / 3);
             memoryPerFile.put(fileName, calcTextureDataSize(textureSize, textureData.getFormat()));
 
-            return memoryPerFile.values().stream().mapToInt(Integer::intValue).sum() + calcFonts() + calcCounterFonts()
-                + calculateObjectMaps(fallback_skins()) + calculateObjectMaps(tmxMap());
+            return memoryPerFile.values().stream().mapToLong(Long::longValue).sum() + calcFonts() +
+                calculateObjectMaps(fallback_skins()) + calculateObjectMaps(tmxMap());
         }
 
         @SuppressWarnings("unchecked")
-        private int calculateObjectMaps(ObjectMap<?, Texture> objectMap) {
+        private long calculateObjectMaps(ObjectMap<?, Texture> objectMap) {
             if (!Forge.showFPS)
                 return 0;
             if (objectMap == null || objectMap.isEmpty())
@@ -622,10 +836,10 @@ public class Assets implements Disposable {
                 else
                     cFB = objectMap.size;
             }
-            int sum = 0;
+            long sum = 0;
             for (Texture texture : objectMap.values()) {
                 TextureData textureData = texture.getTextureData();
-                int textureSize = textureData.getWidth() * textureData.getHeight();
+                long textureSize = (long) textureData.getWidth() * textureData.getHeight();
                 if (Forge.isTextureFilteringEnabled())
                     textureSize = textureSize + (textureSize / 3);
                 sum += calcTextureDataSize(textureSize, textureData.getFormat());
@@ -637,49 +851,47 @@ public class Assets implements Disposable {
             return sum;
         }
 
-        private int calcFonts() {
+        private long calcFonts() {
             if (!Forge.showFPS)
                 return 0;
-            if (fonts == null || fonts.isEmpty())
+            final int count = (fonts == null ? 0 : fonts.size()) + (cardFonts == null ? 0 : cardFonts.size());
+            if (count == 0)
                 return 0;
-            if (cSF == fonts.size())
+            final int version = FSkinFont.getFontVersion(); //read first, a font replaced while summing makes the next call sum again
+            if (cSF == count && cSFVersion == version)
                 return cSFVal;
-            cSF = fonts.size();
-            int val = 0;
-            for (FSkinFont sf : fonts.values()) {
-                val += calcBitmapFont(sf.font);
+            cSF = count;
+            cSFVersion = version;
+            long val = 0;
+            IdentityHashMap<Texture, Boolean> countedTextures = new IdentityHashMap<>();
+            if (fonts != null) {
+                for (FSkinFont sf : fonts.values()) {
+                    val += calcBitmapFont(sf.font, countedTextures);
+                }
+            }
+            if (cardFonts != null) {
+                for (FSkinFont sf : cardFonts.values()) {
+                    val += calcBitmapFont(sf.font, countedTextures);
+                }
             }
             cSFVal = val;
             return cSFVal;
         }
 
-        private int calcCounterFonts() {
-            if (!Forge.showFPS)
-                return 0;
-            if (counterFonts == null || counterFonts.isEmpty())
-                return 0;
-            if (cCF == counterFonts.size)
-                return cCFVal;
-            int val = 0;
-            for (BitmapFont cf : counterFonts.values()) {
-                val += calcBitmapFont(cf);
-            }
-            cCFVal = val;
-            return cCFVal;
-        }
-
-        private int calcBitmapFont(BitmapFont bitmapFont) {
+        private long calcBitmapFont(BitmapFont bitmapFont, IdentityHashMap<Texture, Boolean> countedTextures) {
             if (bitmapFont == null)
                 return 0;
-            int val = 0;
+            long val = 0;
             for (TextureRegion tr : bitmapFont.getRegions()) {
                 Texture t = tr.getTexture();
-                val += (t.getWidth() * t.getHeight()) * 4;
+                if (countedTextures.put(t, Boolean.TRUE) == null) {
+                    val += (long) t.getWidth() * t.getHeight() * 4L;
+                }
             }
             return val;
         }
 
-        private int calcTextureDataSize(int textureSize, Pixmap.Format format) {
+        private long calcTextureDataSize(long textureSize, Pixmap.Format format) {
             switch (format) {
                 case RGB565:
                 case RGBA4444:
