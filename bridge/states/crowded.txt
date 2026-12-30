@@ -1,0 +1,17 @@
+# A long Commander-like board on both sides: nonbasic lands, rocks, tokens, full graveyards.
+humanlife=28
+humanhand=Opt;Giant Growth;Forest;Grizzly Bears;Counterspell
+humanbattlefield=Forest;Island;Command Tower;Breeding Pool;Hinterland Harbor|Tapped;Yavimaya Coast;Mosswort Bridge;Flooded Grove|Tapped;Sol Ring;Rhystic Study;Llanowar Elves;Wall of Stone;Craw Wurm;Grizzly Bears;Wind Drake;Hill Giant
+humanlibrary=Forest;Island;Forest;Island;Forest;Island
+humangraveyard=Shock;Grizzly Bears;Giant Growth;Lightning Bolt
+humanexile=Opt
+ailife=31
+aihand=Swamp;Swamp;Swamp;Swamp;Swamp
+aibattlefield=Swamp;Watery Grave;Bojuka Bog;Drowned Catacomb;Reliquary Tower;Forest|Tapped;Overgrown Tomb|Tapped;Island|Tapped;Sol Ring;Dimir Signet;Smothering Tithe;Hill Giant;Serra Angel;Primeval Titan;Vampire Nighthawk
+ailibrary=Swamp;Swamp;Swamp;Swamp;Swamp;Swamp
+aigraveyard=Duress;Ponder;Wrath of God;Eternal Witness;Go for the Throat;Murder
+aiexile=Path to Exile;Preordain
+turn=9
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

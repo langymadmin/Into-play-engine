@@ -917,7 +917,11 @@ public final class BridgeMain {
                 Saves.resuming = false;
             }), java.util.List.of(guiA, guiB));
         } else {
-            playOn(game, () -> match.startGame(game), java.util.List.of(guiA, guiB));
+            // A ready-made position for two real players, for trying a screen on
+            // a full board: only when a test starts the engine with this set.
+            final String position = System.getProperty("intoplay.versusState");
+            playOn(game, () -> match.startGame(game, position == null ? null : () -> applyState(game, position)),
+                    java.util.List.of(guiA, guiB));
         }
         if (game.isGameOver()) {
             Saves.over(game);

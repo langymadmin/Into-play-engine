@@ -752,6 +752,12 @@ public class BridgeGui extends AbstractGuiGame {
             // hasSickness() alone is true for cards that could never attack.
             j.addProperty("sick", c.isSick());
             j.addProperty("damage", c.getDamage());
+            if (!c.isTapped()) {
+                String makes = makes(c);
+                if (!makes.isEmpty()) {
+                    j.addProperty("makes", makes);
+                }
+            }
             // Auras and equipment: what they are on, so the board can draw them
             // behind it, as Forge's own PlayArea does.
             if (c.getAttachedTo() != null) {
@@ -769,6 +775,39 @@ public class BridgeGui extends AbstractGuiGame {
             j.add("counters", counters);
         }
         return j;
+    }
+
+    /**
+     * The colors an untapped permanent can make mana of, as "WUBRG" letters and
+     * C: what is open to a player, which everyone at a table may work out.
+     * Read from its mana abilities, never activating one; a color chosen only
+     * while it resolves is left out rather than guessed.
+     */
+    private static String makes(final CardView c) {
+        forge.game.Game g = BridgeMain.currentGame;
+        forge.game.card.Card real = g == null ? null : g.findById(c.getId());
+        if (real == null || (real.isCreature() && real.isSick())) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        try {
+            for (forge.game.spellability.SpellAbility sa : real.getManaAbilities()) {
+                forge.game.spellability.AbilityManaPart mp = sa.getManaPart();
+                if (mp == null || mp.isSpecialMana()) {
+                    continue;
+                }
+                String made = mp.isAnyMana() ? "WUBRG" : mp.isComboMana() ? mp.getComboColors(sa)
+                        : mp.getOrigProduced().contains("Chosen") ? mp.getChosenColor(sa) : mp.getOrigProduced();
+                for (char k : "WUBRGC".toCharArray()) {
+                    if (made.indexOf(k) >= 0 && out.indexOf(String.valueOf(k)) < 0) {
+                        out.append(k);
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            return ""; // a hint, never worth a broken board
+        }
+        return out.toString();
     }
 
     /** The controller for a named seat, or null if this gui does not hold it. */
