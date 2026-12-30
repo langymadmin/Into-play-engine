@@ -1,0 +1,16 @@
+# Every kind of counter, on both sides: sizes, a changed size without a counter, loyalty, stun, charge, keywords; full graveyards of several kinds.
+humanlife=20
+humanhand=Forest;Giant Growth
+humanbattlefield=Grizzly Bears|Counters:P1P1=3;Hill Giant|Counters:M1M1=1;Craw Wurm|Counters:P1P1=2,STUN=3;Glorious Anthem;Llanowar Elves;Everflowing Chalice|Counters:CHARGE=2;Serra Angel|Counters:Flying=1,SHIELD=1;Garruk Wildspeaker|Counters:LOYALTY=5;Tarmogoyf;Forest;Forest;Plains
+humanlibrary=Forest;Plains;Forest;Plains
+humangraveyard=Shock;Grizzly Bears;Forest;Lightning Bolt;Runeclaw Bear;Plains;Opt
+humanexile=Opt
+ailife=20
+aihand=Swamp;Swamp
+aibattlefield=Swamp;Mountain;Hill Giant|Counters:P1P1=4;Vampire Nighthawk|Counters:M1M1=1,STUN=2;Goblin Piker;Everflowing Chalice|Counters:CHARGE=3;Liliana Vess|Counters:LOYALTY=4
+ailibrary=Swamp;Swamp;Swamp;Swamp
+aigraveyard=Duress;Goblin Piker;Swamp;Murder;Walking Corpse;Mountain
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
