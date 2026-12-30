@@ -26,28 +26,27 @@ import java.nio.file.Paths;
  */
 final class Saves {
 
-    private Saves() { }
+    static final String STATE_FILE = "last-state.txt", SETUP_FILE = "last-setup.json";
 
-    // One folder per port: a test engine beside the real one never touches
-    // the real one's save.
-    private static Path DIR = Paths.get("bridge", "saves", "8099");
-    static Path STATE = DIR.resolve("last-state.txt");
-    private static Path SETUP = DIR.resolve("last-setup.json");
+    // One folder for each table, under one for each port: a test engine beside
+    // the real one never touches the real one's save.
+    private final Path dir;
+    final Path state;
+    private final Path setupFile;
 
-    /** At startup: this engine's port. */
-    static void forPort(final int port) {
-        DIR = Paths.get("bridge", "saves", String.valueOf(port));
-        STATE = DIR.resolve("last-state.txt");
-        SETUP = DIR.resolve("last-setup.json");
+    Saves(final Path dir0) {
+        dir = dir0;
+        state = dir.resolve(STATE_FILE);
+        setupFile = dir.resolve(SETUP_FILE);
     }
 
     /** Being dealt from a save: no coin toss, no mulligans (BridgeMain). */
-    static volatile boolean resuming;
+    volatile boolean resuming;
 
-    private static Game savingFor;
+    private Game savingFor;
 
     /** A game against the table begins: its start message. */
-    static synchronized void begin(final Game game, final JsonObject setup) {
+    synchronized void begin(final Game game, final JsonObject setup) {
         JsonObject o = new JsonObject();
         o.addProperty("versus", false);
         o.add("setup", strip(setup));
@@ -55,7 +54,7 @@ final class Saves {
     }
 
     /** A two-player game begins: each player's name and start message. */
-    static synchronized void beginVersus(final Game game, final String nameA, final JsonObject a,
+    synchronized void beginVersus(final Game game, final String nameA, final JsonObject a,
                                          final String nameB, final JsonObject b, final String first) {
         JsonObject o = new JsonObject();
         o.addProperty("versus", true);
@@ -73,14 +72,14 @@ final class Saves {
         return s;
     }
 
-    private static void write(final Game game, final JsonObject o) {
+    private void write(final Game game, final JsonObject o) {
         // A resumed game keeps its save until it writes its own first state. A
         // new one must not: until its first save, "resume" would put the last
         // game's board under this game's decks.
         savingFor = game;
         if (!resuming) {
             try {
-                Files.deleteIfExists(STATE);
+                Files.deleteIfExists(state);
             } catch (java.io.IOException e) {
                 System.out.println("save: " + e);
             }
@@ -96,15 +95,15 @@ final class Saves {
         }
         o.addProperty("at", System.currentTimeMillis());
         try {
-            Files.createDirectories(DIR);
-            Files.writeString(SETUP, o.toString(), StandardCharsets.UTF_8);
+            Files.createDirectories(dir);
+            Files.writeString(setupFile, o.toString(), StandardCharsets.UTF_8);
         } catch (java.io.IOException e) {
             System.out.println("save: " + e);
         }
     }
 
     /** On the game thread, when Rewind remembers a new moment. */
-    static synchronized void snapshot(final Game game) {
+    synchronized void snapshot(final Game game) {
         if (game != savingFor || game.isGameOver() || game.getPhaseHandler().getPhase() == null) {
             return;
         }
@@ -117,16 +116,16 @@ final class Saves {
             forge.game.GameState gs = new forge.game.GameState();
             gs.initFromGame(game);
             String text = gs.toString();
-            Path tmp = DIR.resolve("last-state.tmp");
+            Path tmp = dir.resolve("last-state.tmp");
             Files.writeString(tmp, text, StandardCharsets.UTF_8);
-            Files.move(tmp, STATE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tmp, state, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             // The save now says which turn it is, for the offer on the screen.
             JsonObject o = setup();
             if (o != null) {
                 o.add("command", command(game));
                 o.addProperty("turn", game.getPhaseHandler().getTurn());
                 o.addProperty("at", System.currentTimeMillis());
-                Files.writeString(SETUP, o.toString(), StandardCharsets.UTF_8);
+                Files.writeString(setupFile, o.toString(), StandardCharsets.UTF_8);
             }
         } catch (java.io.IOException | RuntimeException e) {
             // Saving is a convenience: never the game's problem.
@@ -156,7 +155,7 @@ final class Saves {
     }
 
     /** After the state is applied: the commanders' tax and damage, put back. */
-    static synchronized void restoreCommand(final Game game) {
+    synchronized void restoreCommand(final Game game) {
         // The state sets the turn without telling the view: the screens said
         // "turn 1" until the next one.
         game.updateTurnForView();
@@ -202,14 +201,14 @@ final class Saves {
     }
 
     /** The game being saved is about to be ended by the table, not finished: keep its save. */
-    private static Game keepGame;
+    private Game keepGame;
 
-    static synchronized void keepNext() {
+    synchronized void keepNext() {
         keepGame = savingFor;
     }
 
     /** The game ended (someone won, or it was conceded): nothing to resume. */
-    static synchronized void over(final Game game) {
+    synchronized void over(final Game game) {
         if (game != savingFor) {
             return;
         }
@@ -220,27 +219,27 @@ final class Saves {
         }
         savingFor = null;
         try {
-            Files.deleteIfExists(STATE);
-            Files.deleteIfExists(SETUP);
+            Files.deleteIfExists(state);
+            Files.deleteIfExists(setupFile);
         } catch (java.io.IOException e) {
             System.out.println("save: " + e);
         }
     }
 
     /** The saved start, or null when there is no game to resume. */
-    static synchronized JsonObject setup() {
+    synchronized JsonObject setup() {
         try {
-            if (!Files.exists(STATE) || !Files.exists(SETUP)) {
+            if (!Files.exists(state) || !Files.exists(setupFile)) {
                 return null;
             }
-            return JsonParser.parseString(Files.readString(SETUP, StandardCharsets.UTF_8)).getAsJsonObject();
+            return JsonParser.parseString(Files.readString(setupFile, StandardCharsets.UTF_8)).getAsJsonObject();
         } catch (java.io.IOException | RuntimeException e) {
             return null;
         }
     }
 
     /** What the screen shows about it: {versus, names, turn, at}, or null. */
-    static JsonObject offer() {
+    JsonObject offer() {
         JsonObject s = setup();
         if (s == null) {
             return null;

@@ -66,16 +66,6 @@ public final class BridgeMain {
      * headless engine has no opinion about most of it, so this answers the four
      * that matter and defaults the rest.
      */
-    /**
-     * The gui the platform seam hands out.
-     *
-     * <p>A field rather than a constructor argument because GuiBase has to be
-     * installed before anything touches ForgeConstants — whose paths are
-     * {@code static final} and resolved from getAssetsDir() at class-init — and
-     * that is long before a client connects and there is a gui to hand out.
-     */
-    static volatile BridgeGui current;
-
     static IGuiBase headlessGuiBase(final String assetsDir) {
         InvocationHandler h = (proxy, method, args) -> {
             switch (method.getName()) {
@@ -100,7 +90,6 @@ public final class BridgeMain {
                 // FileUtil.readFile returns an empty list for the missing file,
                 // and nothing complains. See loadCards for what that costs.
                 case "getAssetsDir":       return assetsDir;
-                case "getNewGuiGame":      return current;
                 default: break;
             }
             if (method.isDefault()) {
@@ -123,8 +112,8 @@ public final class BridgeMain {
      * FModel preferences, which drags in the whole model for no benefit here.
      * Same controller wiring without that lookup.
      */
-    static LobbyPlayerHuman lobbyPlayer(final String name) {
-        return lobbyPlayer(name, null);
+    static LobbyPlayerHuman lobbyPlayer(final Table t, final String name) {
+        return lobbyPlayer(t, name, null);
     }
 
     /**
@@ -142,7 +131,7 @@ public final class BridgeMain {
      * happen there. Asking the tablet to keep or mulligan a hand nobody can see
      * is a question with no meaning, so that seat always keeps.
      */
-    static LobbyPlayerHuman lobbyPlayer(final String name, final String first) {
+    static LobbyPlayerHuman lobbyPlayer(final Table t, final String name, final String first) {
         return new LobbyPlayerHuman(name) {
             @Override
             public Player createIngamePlayer(final Game game, final int id) {
@@ -151,11 +140,11 @@ public final class BridgeMain {
                     @Override
                     public Player chooseStartingPlayer(final boolean isFirstGame) {
                         // Resuming: the saved state says whose turn it is.
-                        if (Saves.resuming) {
+                        if (t.saves.resuming) {
                             return game.getPlayers().get(0);
                         }
                         String seat = "me".equals(first) ? SEAT
-                                : "them".equals(first) ? OFF_TABLE
+                                : "them".equals(first) ? t.offTable
                                 : first != null && first.startsWith("seat:") ? first.substring(5) : null;
                         if (seat != null) {
                             for (Player candidate : game.getPlayers()) {
@@ -177,7 +166,7 @@ public final class BridgeMain {
                             final String title, final int min, final int max, final boolean isOptional,
                             final java.util.Map<String, Object> params) {
                         // This seat's own screen (two in a versus game).
-                        BridgeGui gui = getGui() instanceof BridgeGui own ? own : current;
+                        BridgeGui gui = getGui() instanceof BridgeGui own ? own : null;
                         if (gui == null || sa == null || sa.getApi() != forge.game.ability.ApiType.TwoPiles) {
                             return super.chooseCardsForEffect(sourceList, sa, title, min, max, isOptional, params);
                         }
@@ -199,7 +188,7 @@ public final class BridgeMain {
                                                    final forge.game.card.CardCollectionView pile1,
                                                    final forge.game.card.CardCollectionView pile2, final String faceUp) {
                         // This seat's own screen (two in a versus game).
-                        BridgeGui gui = getGui() instanceof BridgeGui own ? own : current;
+                        BridgeGui gui = getGui() instanceof BridgeGui own ? own : null;
                         if (gui == null) {
                             return super.chooseCardsPile(sa, pile1, pile2, faceUp);
                         }
@@ -214,29 +203,29 @@ public final class BridgeMain {
                     public java.util.List<forge.game.spellability.SpellAbility> chooseSpellAbilityToPlay() {
                         // Two players too: a take-back there is asked of the
                         // other player first (BridgeServer "rewind").
-                        if (!isOffTable(p.getName())) {
-                            Rewind.remember(game);
+                        if (!t.isOffTable(p.getName())) {
+                            t.rewind.remember(game);
                         }
                         // Going back: the wait for priority is where it starts
                         // (BridgeServer releases it; playOn does the rest).
-                        if (Rewind.isPending()) {
+                        if (t.rewind.isPending()) {
                             throw new Rewind.Signal();
                         }
-                        Rewind.waitingSeat = p.getName();
-                        Rewind.inPriority = true;
-                        BridgeGui asked = getGui() instanceof BridgeGui own ? own : current;
+                        t.rewind.waitingSeat = p.getName();
+                        t.rewind.inPriority = true;
+                        BridgeGui asked = getGui() instanceof BridgeGui own ? own : null;
                         int before = asked == null ? 0 : asked.prompts;
                         try {
                             java.util.List<forge.game.spellability.SpellAbility> r = super.chooseSpellAbilityToPlay();
-                            if (Rewind.isPending()) {
+                            if (t.rewind.isPending()) {
                                 throw new Rewind.Signal();
                             }
-                            if (asked != null && asked.prompts != before && !isOffTable(p.getName())) {
-                                Rewind.chose(game, p.getName(), r);
+                            if (asked != null && asked.prompts != before && !t.isOffTable(p.getName())) {
+                                t.rewind.chose(game, p.getName(), r);
                             }
                             return r;
                         } finally {
-                            Rewind.inPriority = false;
+                            t.rewind.inPriority = false;
                         }
                     }
 
@@ -249,27 +238,27 @@ public final class BridgeMain {
                     // In the engine their turn has no attackers.
                     @Override
                     public void declareAttackers(final Player attackingPlayer, final forge.game.combat.Combat combat) {
-                        if (isOffTable(p.getName())) {
+                        if (t.isOffTable(p.getName())) {
                             return;
                         }
-                        Rewind.declaring = p.getName();
+                        t.rewind.declaring = p.getName();
                         try {
                             super.declareAttackers(attackingPlayer, combat);
                         } finally {
-                            Rewind.declaring = null;
+                            t.rewind.declaring = null;
                         }
                     }
 
                     @Override
                     public void declareBlockers(final Player defender, final forge.game.combat.Combat combat) {
-                        if (isOffTable(p.getName())) {
+                        if (t.isOffTable(p.getName())) {
                             return;
                         }
-                        Rewind.declaring = p.getName();
+                        t.rewind.declaring = p.getName();
                         try {
                             super.declareBlockers(defender, combat);
                         } finally {
-                            Rewind.declaring = null;
+                            t.rewind.declaring = null;
                         }
                     }
 
@@ -282,7 +271,7 @@ public final class BridgeMain {
                         // Phantom's hand is placeholders: it always keeps,
                         // test positions included. Resuming: the hands come
                         // from the save, nothing to keep or mulligan.
-                        if (isOffTable(p.getName()) || Saves.resuming) {
+                        if (t.isOffTable(p.getName()) || t.saves.resuming) {
                             return true;
                         }
                         return super.mulliganKeepHand(startsGame, cardsToReturn);
@@ -295,17 +284,6 @@ public final class BridgeMain {
 
     /** Our seat. */
     static final String SEAT = "Into Play";
-
-    /** The game being played, for declarations that arrive over the socket. */
-    static volatile Game currentGame;
-
-    /**
-     * Its event forwarder, which batches events until the engine next waits for
-     * input. A declaration changes the game without changing the input, so its
-     * events — the log lines, a card leaving the battlefield — sat in the buffer
-     * until something else happened. Declarations flush it themselves.
-     */
-    static volatile forge.gui.control.GameEventForwarder currentForwarder;
 
     /**
      * A Forge deck from the list the client sent: {@code [{"name","count"}]}.
@@ -367,8 +345,8 @@ public final class BridgeMain {
      * would be a loss the room never saw coming. Basic lands, because they do
      * nothing, and the client shows that seat's hand only as a count.
      */
-    static Deck placeholderDeck() {
-        Deck d = new Deck(OFF_TABLE);
+    static Deck placeholderDeck(final Table t) {
+        Deck d = new Deck(t.offTable);
         PaperCard wastes = StaticData.instance().getCommonCards().getCard("Wastes");
         if (wastes != null) {
             d.getMain().add(wastes, 60);
@@ -379,7 +357,6 @@ public final class BridgeMain {
     public static void main(final String[] args) throws Exception {
         final String res = args.length > 0 ? args[0] : "forge-gui/res";
         final int port = args.length > 1 ? Integer.parseInt(args[1]) : 8099;
-        Saves.forPort(port);
         // A scenario file, if one was named. See loadState().
         final String state = args.length > 2 ? args[2] : System.getenv("STATE");
 
@@ -411,18 +388,19 @@ public final class BridgeMain {
         // it always has — that is what the test clients expect. Without one it
         // waits for {"t":"start"}, which carries the player's own deck.
         final boolean startOnConnect = state != null && !state.isBlank();
-        BridgeServer server = new BridgeServer(port, (gui, setup) -> {
+        BridgeServer server = new BridgeServer(port, java.nio.file.Paths.get("bridge", "saves", String.valueOf(port)), startOnConnect,
+                (t, gui) -> setup -> {
             try {
-                runGame(res, gui, state, setup);
-            } catch (Throwable t) {
-                System.out.println("[game ended] " + t);
-                t.printStackTrace(System.out);
+                runGame(t, gui, state, setup);
+            } catch (Throwable e) {
+                System.out.println("[game ended] " + e);
+                e.printStackTrace(System.out);
                 // Say so. A game thread that dies leaves the last prompt on
                 // the client's screen, which reads as "frozen" rather than
                 // "the engine stopped", and the player can only guess.
-                gui.sendFatal(String.valueOf(t));
+                gui.sendFatal(String.valueOf(e));
             }
-        }, startOnConnect);
+        });
         server.start();
 
         // The process stays up for the socket; the game lives on its own thread.
@@ -533,22 +511,6 @@ public final class BridgeMain {
             d.getMain().add(bolt, 36);
         }
         return d;
-    }
-
-    /**
-     * The seat that sits across the table. Its cards are cardboard.
-     *
-     * <p>With several opponents (multiplayer Commander) there is one such seat
-     * each, named by the player — "Mark", "Anna" — so "each opponent" counts
-     * right and every life total is a real engine player. OFF_TABLE is the
-     * first of them: the one "their table", blocks and the "who goes first"
-     * answer refer to.
-     */
-    static volatile String OFF_TABLE = "Phantom";
-    static volatile List<String> OPPONENTS = List.of("Phantom");
-
-    static boolean isOffTable(final String name) {
-        return name != null && OPPONENTS.contains(name);
     }
 
     /** The opponents the client named, cleaned up: unique, not our seat, at most five. */
@@ -774,9 +736,6 @@ public final class BridgeMain {
      *              first. Null when a scenario file started the game on
      *              connect, which keeps the old test clients working unchanged.
      */
-    /** True while two real players share the engine (no off-table seat). */
-    static volatile boolean VERSUS;
-
     /**
      * Two people, two screens, one game: no Phantom. Each player's deck is
      * real, each has their own gui — so a prompt, a question, a library search
@@ -794,7 +753,7 @@ public final class BridgeMain {
      * remembered for take-backs and goes on from there, rather than ending.
      * Each further failure goes one step further back.
      */
-    static void playOn(final Game game, final Runnable start, final java.util.List<BridgeGui> guis) {
+    static void playOn(final Table t, final Game game, final Runnable start, final java.util.List<BridgeGui> guis) {
         boolean first = true;
         int crashes = 0;
         while (true) {
@@ -810,17 +769,17 @@ public final class BridgeMain {
             } catch (Rewind.Signal s) {
                 // "Take that back" to a chosen moment: out of the loop,
                 // restored, and the loop starts again from there.
-                String said = Rewind.goToPending(game);
+                String said = t.rewind.goToPending(game);
                 // "End Turn" pressed before going back would carry the game
                 // straight past the moment again: the players' own auto-pass
                 // is cleared (the off-table seat keeps passing, as always).
                 for (Player p : game.getPlayers()) {
-                    if (!isOffTable(p.getName()) && p.getController() instanceof PlayerControllerHuman h && h.mayAutoPass()) {
+                    if (!t.isOffTable(p.getName()) && p.getController() instanceof PlayerControllerHuman h && h.mayAutoPass()) {
                         h.autoPassCancel();
                     }
                 }
-                if (currentForwarder != null) {
-                    currentForwarder.flush();
+                if (t.forwarder != null) {
+                    t.forwarder.flush();
                 }
                 for (BridgeGui g : guis) {
                     g.tell(java.util.List.of(said != null ? said : "Could not go back to that moment."));
@@ -832,12 +791,12 @@ public final class BridgeMain {
                 if (++crashes > 8 || game.isGameOver()) {
                     throw crash;
                 }
-                String step = Rewind.recover(game);
+                String step = t.rewind.recover(game);
                 if (step == null) {
                     throw crash;
                 }
-                if (currentForwarder != null) {
-                    currentForwarder.flush();
+                if (t.forwarder != null) {
+                    t.forwarder.flush();
                 }
                 for (BridgeGui g : guis) {
                     g.tell(java.util.List.of("The rules engine tripped over something, so the game went back to "
@@ -848,12 +807,12 @@ public final class BridgeMain {
         }
     }
 
-    static void runVersus(final BridgeGui guiA, final JsonPair a, final BridgeGui guiB, final JsonPair b,
+    static void runVersus(final Table t, final BridgeGui guiA, final JsonPair a, final BridgeGui guiB, final JsonPair b,
                           final String first) {
-        VERSUS = true;
-        OPPONENTS = List.of();
-        OFF_TABLE = "";
-        current = guiA;
+        t.opponents = List.of();
+        t.offTable = "";
+        t.theirSide = null; // those belong to a game against cardboard
+        t.blocks = null;
         Deck deckA = deckFrom(a.setup, guiA);
         Deck deckB = deckFrom(b.setup, guiB);
         final boolean commander = !deckA.getCommanders().isEmpty() || !deckB.getCommanders().isEmpty();
@@ -861,9 +820,9 @@ public final class BridgeMain {
         String firstSeat = first == null ? null : "seat:" + first;
         List<RegisteredPlayer> registered = new ArrayList<>();
         registered.add((commander ? RegisteredPlayer.forCommander(deckA) : new RegisteredPlayer(deckA))
-                .setPlayer(lobbyPlayer(a.name, firstSeat)));
+                .setPlayer(lobbyPlayer(t, a.name, firstSeat)));
         registered.add((commander ? RegisteredPlayer.forCommander(deckB) : new RegisteredPlayer(deckB))
-                .setPlayer(lobbyPlayer(b.name, firstSeat)));
+                .setPlayer(lobbyPlayer(t, b.name, firstSeat)));
         // The host's setup decides it for both (Duel Commander: 20).
         startingLife(registered, a.setup);
         GameRules rules = new GameRules(commander ? GameType.Commander : GameType.Constructed);
@@ -872,7 +831,7 @@ public final class BridgeMain {
         }
         Match match = new Match(rules, registered, "Bridge versus");
         Game game = new Game(registered, rules, match);
-        currentGame = game;
+        t.game = game;
 
         for (Player p : game.getPlayers()) {
             if (!(p.getController() instanceof PlayerControllerHuman human)) {
@@ -896,7 +855,7 @@ public final class BridgeMain {
                 }
             }
             if (g == guiA) {
-                currentForwarder = fw;
+                t.forwarder = fw;
             }
         }
         for (Player p : game.getPlayers()) {
@@ -908,24 +867,25 @@ public final class BridgeMain {
         }
         System.out.println("=== starting versus: " + a.name + " vs " + b.name + " ===");
         final boolean resume = a.setup.has("resume") && a.setup.get("resume").getAsBoolean();
-        Saves.resuming = resume;
-        Saves.beginVersus(game, a.name, a.setup, b.name, b.setup, first);
+        t.saves.resuming = resume;
+        t.saves.beginVersus(game, a.name, a.setup, b.name, b.setup, first);
         if (resume) {
-            playOn(game, () -> match.startGame(game, () -> {
-                applyState(game, Saves.STATE.toString());
-                Saves.restoreCommand(game);
-                Saves.resuming = false;
+            playOn(t, game, () -> match.startGame(game, () -> {
+                applyState(game, t.saves.state.toString());
+                t.saves.restoreCommand(game);
+                t.saves.resuming = false;
             }), java.util.List.of(guiA, guiB));
         } else {
             // A ready-made position for two real players, for trying a screen on
             // a full board: only when a test starts the engine with this set.
             final String position = System.getProperty("intoplay.versusState");
-            playOn(game, () -> match.startGame(game, position == null ? null : () -> applyState(game, position)),
+            playOn(t, game, () -> match.startGame(game, position == null ? null : () -> applyState(game, position)),
                     java.util.List.of(guiA, guiB));
         }
         if (game.isGameOver()) {
-            Saves.over(game);
+            t.saves.over(game);
         }
+        t.rewind.forget(game);
         System.out.println("=== versus over ===");
     }
 
@@ -946,10 +906,8 @@ public final class BridgeMain {
     /** A player's name and their {"deck":…, "commanders":…} for {@link #runVersus}. */
     record JsonPair(String name, com.google.gson.JsonObject setup) { }
 
-    static void runGame(final String res, final BridgeGui gui, final String statePath,
+    static void runGame(final Table t, final BridgeGui gui, final String statePath,
                         final com.google.gson.JsonObject setup) {
-        current = gui;
-        VERSUS = false;
 
         final boolean ownDeck = setup != null && setup.has("deck") && setup.get("deck").isJsonArray();
         // "me", "them", or anything else for Forge's own coin toss.
@@ -963,19 +921,19 @@ public final class BridgeMain {
         final boolean commander = !ourDeck.getCommanders().isEmpty();
         // Who sits across the table, by the names the player gave (one seat
         // each; "Phantom" when none were given, as test positions expect).
-        OPPONENTS = opponentsFrom(setup);
-        OFF_TABLE = OPPONENTS.get(0);
+        t.opponents = opponentsFrom(setup);
+        t.offTable = t.opponents.get(0);
 
         List<RegisteredPlayer> registered = new ArrayList<>();
         registered.add((commander ? RegisteredPlayer.forCommander(ourDeck) : new RegisteredPlayer(ourDeck))
-                .setPlayer(lobbyPlayer(SEAT, first)));
-        for (String name : OPPONENTS) {
-            Deck theirDeck = ownDeck ? placeholderDeck() : redDeck(name);
+                .setPlayer(lobbyPlayer(t, SEAT, first)));
+        for (String name : t.opponents) {
+            Deck theirDeck = ownDeck ? placeholderDeck(t) : redDeck(name);
             registered.add((commander ? RegisteredPlayer.forCommander(theirDeck) : new RegisteredPlayer(theirDeck))
-                    .setPlayer(lobbyPlayer(name, first)));
+                    .setPlayer(lobbyPlayer(t, name, first)));
         }
-        if (OPPONENTS.size() > 1) {
-            System.out.println("opponents: " + OPPONENTS);
+        if (t.opponents.size() > 1) {
+            System.out.println("opponents: " + t.opponents);
         }
 
         // The screen says how much life a game starts at when it is not the
@@ -988,7 +946,7 @@ public final class BridgeMain {
         }
         Match match = new Match(rules, registered, "Bridge");
         Game game = new Game(registered, rules, match);
-        currentGame = game;
+        t.game = game;
 
         TrackableCollection<forge.game.player.PlayerView> mine = new TrackableCollection<>();
         for (Player p : game.getPlayers()) {
@@ -1011,7 +969,7 @@ public final class BridgeMain {
             // stack: their response happens at the table, and is declared
             // ("They respond…" → Their effect). Forge's own interrupts would
             // stop and ask the tablet for them at every spell.
-            if (isOffTable(p.getName())) {
+            if (t.isOffTable(p.getName())) {
                 for (forge.localinstance.properties.ForgePreferences.FPref pref : List.of(
                         forge.localinstance.properties.ForgePreferences.FPref.YIELD_INTERRUPT_ON_OPPONENT_SPELL,
                         forge.localinstance.properties.ForgePreferences.FPref.YIELD_INTERRUPT_ON_TARGETING,
@@ -1044,14 +1002,16 @@ public final class BridgeMain {
         // the forwarder inside the loop above sent every event to the client
         // twice — the whole log, doubled, for as long as the bridge existed.
         forge.gui.control.GameEventForwarder forwarder = new forge.gui.control.GameEventForwarder(gui);
-        currentForwarder = forwarder;
+        t.forwarder = forwarder;
         game.subscribeToEvents(forwarder);
         // Blocks with cardboard: asked when blockers are declared against the
         // off-table seat, played out by stand-ins, reported when combat ends.
-        game.subscribeToEvents(new CardboardBlocks(game, gui, OFF_TABLE));
+        t.blocks = new CardboardBlocks(game, gui, t.offTable);
+        game.subscribeToEvents(t.blocks);
         // Their deck as a reservoir, and the table defined when our cards
         // need it. See TheirSide.
-        game.subscribeToEvents(new TheirSide(game, gui, SEAT, OFF_TABLE));
+        t.theirSide = new TheirSide(game, gui, SEAT, t.offTable);
+        game.subscribeToEvents(t.theirSide);
         // And it must watch each seat's input queue. The forwarder buffers
         // events and sends them in batches; its last flush is meant to happen
         // when the engine stops to wait for a player — which it only hears
@@ -1066,11 +1026,11 @@ public final class BridgeMain {
         }
         // Before openView, so the first message the client sees already names
         // the proxy seat.
-        gui.setOffTableSeat(OFF_TABLE);
+        gui.setOffTableSeat(t.offTable);
         gui.openView(mine);
 
         for (Player p : game.getPlayers()) {
-            if (isOffTable(p.getName())) {
+            if (t.isOffTable(p.getName())) {
                 sealOffTableLibrary(game, p);
             }
         }
@@ -1078,38 +1038,39 @@ public final class BridgeMain {
         System.out.println("=== starting game ===");
         // "Resume the last game": the saved state, dealt as a scenario is.
         final boolean resume = setup != null && setup.has("resume") && setup.get("resume").getAsBoolean();
-        final String seed = resume ? Saves.STATE.toString() : statePath;
-        Saves.resuming = resume;
+        final String seed = resume ? t.saves.state.toString() : statePath;
+        t.saves.resuming = resume;
         if (setup != null) {
-            Saves.begin(game, setup);
+            t.saves.begin(game, setup);
         }
         if (seed == null || seed.isBlank()) {
-            playOn(game, () -> match.startGame(game), java.util.List.of(gui));
+            playOn(t, game, () -> match.startGame(game), java.util.List.of(gui));
         } else {
             // The hook runs after opening hands are dealt and the first turn is
             // set up, but before priority is offered (PhaseHandler.setupFirstTurn
             // sets givePriorityToPlayer=false around it). So the client's first
             // prompt is already in the seeded position: nothing has to be played
             // to get there, and nothing can go wrong on the way.
-            playOn(game, () -> match.startGame(game, () -> {
+            playOn(t, game, () -> match.startGame(game, () -> {
                 applyState(game, seed);
                 if (resume) {
-                    Saves.restoreCommand(game);
+                    t.saves.restoreCommand(game);
                 }
-                Saves.resuming = false;
+                t.saves.resuming = false;
                 // applyState clears the command zone along with everything else,
                 // which takes the seal with it. Re-seal, and let the assertion
                 // inside sealOffTableLibrary print so a silent unseal is visible.
                 for (Player p : game.getPlayers()) {
-                    if (isOffTable(p.getName())) {
+                    if (t.isOffTable(p.getName())) {
                         sealOffTableLibrary(game, p);
                     }
                 }
             }), java.util.List.of(gui));
         }
         if (game.isGameOver()) {
-            Saves.over(game);
+            t.saves.over(game);
         }
+        t.rewind.forget(game);
 
         System.out.println("=== game over ===");
         for (Player p : game.getPlayers()) {

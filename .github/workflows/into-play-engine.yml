@@ -122,6 +122,12 @@ jobs:
             kill $SERVER 2>/dev/null || true
             exit 1
           }
+          node bridge/many-tables.mjs ws://localhost:8099/play 4 40 || {
+            echo "::error::several tables in one engine did not keep to themselves"
+            grep -v "not assigned to any set" bridge-server.log | tail -30
+            kill $SERVER 2>/dev/null || true
+            exit 1
+          }
           kill $SERVER 2>/dev/null || true
 
       # The one card, end to end, and the reason the fork exists: Lightning

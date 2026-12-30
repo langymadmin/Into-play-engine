@@ -86,7 +86,7 @@ final class CardboardBlocks {
         List<Card> attackers = new ArrayList<>();
         Map<Card, Player> defenderOf = new LinkedHashMap<>();
         for (Player p : game.getPlayers()) {
-            if (!BridgeMain.isOffTable(p.getName()) || !combat.isPlayerAttacked(p)) {
+            if (!gui.table.isOffTable(p.getName()) || !combat.isPlayerAttacked(p)) {
                 continue;
             }
             for (Card a : combat.getAttackersOf(p)) {
@@ -133,16 +133,16 @@ final class CardboardBlocks {
     }
 
     /** Attacker id -> damage the player said gets through, while combat lasts. */
-    private static final Map<Integer, Integer> wanted = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<Integer, Integer> wanted = new java.util.concurrent.ConcurrentHashMap<>();
     /** Stand-in ids, so a damage split that only involves them can be answered for the player. */
-    private static final java.util.Set<Integer> standInIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Set<Integer> standInIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
      * The damage the player already said this attacker deals to them, when its
      * only blockers are our stand-ins — so the engine's "assign damage" question
      * is answered without asking twice. Null when the player has to decide.
      */
-    static Integer wantedThrough(final int attackerId, final java.util.List<Integer> blockerIds) {
+    Integer wantedThrough(final int attackerId, final java.util.List<Integer> blockerIds) {
         Integer n = wanted.get(attackerId);
         if (n == null) {
             return null;

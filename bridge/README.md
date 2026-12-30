@@ -34,7 +34,8 @@ re-check that the engine still starts.
 | | |
 | --- | --- |
 | `src/forge/intoplay/BridgeGui.java` | `IGuiGame` marshalled to JSON — the engine's side of the wire |
-| `src/forge/intoplay/BridgeServer.java` | Netty WebSocket on `/play`, routing client messages to `IGameController` |
+| `src/forge/intoplay/BridgeServer.java` | The front door: Netty WebSocket on `/play`, bringing each screen to its table |
+| `src/forge/intoplay/Table.java` | One table: room and code, its screens and its game; client messages to `IGameController` |
 | `src/forge/intoplay/BridgeMain.java` | Loads the card pool, starts a game behind the bridge |
 | `bridge-client.mjs` | A client that plays a game by pressing OK — the bridge's test |
 | `bolt-client.mjs` | Casts Bolt twice: at a phantom, then at the real opponent |
@@ -196,6 +197,27 @@ card's own text, which the client already has for every card it draws.
 
 The engine's job was to let the spell happen legally. The sentence belongs to
 the table.
+
+### Many tables, one engine
+
+One process holds many games (`Table.java`; at most 20, `-Dintoplay.tables`). The cards are
+loaded once and shared, and only read. Everything about a game hangs off its table, so there is no
+"the" game anywhere: code that needs one is handed the table. Do not add a static for something
+that belongs to a game. Forge itself has been safe for several games in one JVM since the merge of
+29 December 2026.
+
+- **Whose table.** Each browser keeps a secret (`device`) and always gets the table it opened. Anyone
+  else needs its room and code. Someone opening the address with neither gets a table of their own.
+- **Saves** are kept for each device, in `bridge/saves/<port>/<hash of the secret>`.
+- **Tidying.** An empty table goes after two minutes, a game nobody comes back to after twelve
+  hours; that one stays on disk to resume.
+- **Memory.** The cards are about 160 MB. A table is mostly the moments its game can be taken back
+  to, a full copy of 2 to 4 MB each. All tables share 120 of them: 40 each for up to three tables,
+  never under 8. Twelve tables being played held 0.5 to 1 GB.
+- **What is shared all the same:** the process. If it runs out of memory or is stopped, every table
+  stops; each game is on disk up to its last quiet moment.
+
+`node bridge/many-tables.mjs` plays them all at once and fails if a word of one table reaches another.
 
 ### What the bridge does not do yet
 

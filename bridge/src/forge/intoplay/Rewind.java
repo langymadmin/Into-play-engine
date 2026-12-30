@@ -40,14 +40,15 @@ import java.util.List;
  */
 final class Rewind {
 
-    private static final int KEEP = 40;
+    /** At most, each a full copy of the game; how many there is room for is the engine's to say. */
+    static final int KEEP = 40;
 
     /** Each moment's own number. Never a position: the list is trimmed from the
      *  front while a player is still deciding, and a position would by then
      *  mean another moment. */
-    private static int nextId = 1;
+    private int nextId = 1;
 
-    private static final class Entry {
+    private final class Entry {
         final int id = nextId++;
         final GameSnapshot snapshot;
         final String key;
@@ -84,8 +85,8 @@ final class Rewind {
         }
     }
 
-    private static final List<Entry> history = new ArrayList<>();
-    private static Game forGame;
+    private final List<Entry> history = new ArrayList<>();
+    private Game forGame;
 
     /** Thrown out of a seat's wait for priority to go back (see playOn). */
     static final class Signal extends RuntimeException {
@@ -95,23 +96,39 @@ final class Rewind {
     }
 
     /** The moment asked for (its id), and what to tell everyone. */
-    private static Integer pending;
-    private static String pendingSaid;
+    private Integer pending;
+    private String pendingSaid;
     /** Someone is waiting for priority right now — the only time going back can start. */
-    static volatile boolean inPriority;
+    volatile boolean inPriority;
     /** Who that is. */
-    static volatile String waitingSeat;
+    volatile String waitingSeat;
     /**
      * Who is choosing attackers or blockers. No priority to stop in, but the
      * very next thing after it is one: the choice is closed as it stands and
      * the game goes back from there.
      */
-    static volatile String declaring;
+    volatile String declaring;
 
-    private Rewind() { }
+    /** Every moment remembered is saved too, for "Resume the last game". */
+    private final Saves saves;
+    private final java.util.function.IntSupplier keep;
+
+    Rewind(final Saves saves0, final java.util.function.IntSupplier keep0) {
+        saves = saves0;
+        keep = keep0;
+    }
+
+    /** This game is over: nothing to go back to, and its copies are most of what a table holds. */
+    synchronized void forget(final Game game) {
+        if (game == forGame) {
+            history.clear();
+            forGame = null;
+            cancelRequest();
+        }
+    }
 
     /** On the game thread, as a seat is given priority. */
-    static synchronized void remember(final Game game) {
+    synchronized void remember(final Game game) {
         if (game != forGame) {
             history.clear();
             forGame = game;
@@ -131,7 +148,7 @@ final class Rewind {
             GameSnapshot snap = new GameSnapshot(game);
             snap.makeCopy();
             // On disk too, for "Resume the last game".
-            Saves.snapshot(game);
+            saves.snapshot(game);
             java.util.Set<Integer> ids = new java.util.HashSet<>();
             for (SpellAbilityStackInstance si : game.getStack()) {
                 ids.add(si.getId());
@@ -166,7 +183,7 @@ final class Rewind {
                 e.topOf = game.getStack().peek().getActivatingPlayer().getName();
             }
             history.add(e);
-            while (history.size() > KEEP) {
+            for (int most = keep.getAsInt(); history.size() > most;) {
                 history.remove(0);
             }
         } catch (RuntimeException e) {
@@ -181,7 +198,7 @@ final class Rewind {
      * or (null or empty) a pass. Only when it was really asked; the engine
      * passes many moments by itself.
      */
-    static synchronized void chose(final Game game, final String seat, final List<forge.game.spellability.SpellAbility> what) {
+    synchronized void chose(final Game game, final String seat, final List<forge.game.spellability.SpellAbility> what) {
         if (game != forGame || history.isEmpty()) {
             return;
         }
@@ -201,7 +218,7 @@ final class Rewind {
      * something is, and so is passing (the step, the turn, or their spell).
      * -1 when there is none.
      */
-    static synchronized int lastActionOf(final Game game, final String seat) {
+    synchronized int lastActionOf(final Game game, final String seat) {
         if (game != forGame) {
             return -1;
         }
@@ -220,7 +237,7 @@ final class Rewind {
      * nobody else has chosen anything since, and no library has moved. A land
      * just played or tapped: no need to ask the other player for that.
      */
-    static synchronized boolean onlyOurs(final int id, final String seat) {
+    synchronized boolean onlyOurs(final int id, final String seat) {
         int i = indexOf(id);
         if (i < 0) {
             return false;
@@ -238,7 +255,7 @@ final class Rewind {
     }
 
     /** That moment in words: "before Grizzly Bears, turn 3". */
-    static synchronized String actionLabel(final int id, final String seat) {
+    synchronized String actionLabel(final int id, final String seat) {
         int i = indexOf(id);
         if (i < 0) {
             return null;
@@ -249,12 +266,12 @@ final class Rewind {
     }
 
     /** How many moments can be gone back to. */
-    static synchronized int available(final Game game) {
+    synchronized int available(final Game game) {
         return game == forGame ? Math.max(0, history.size() - 1) : 0;
     }
 
     /** The moments to go back to, newest first (not the present one). */
-    static synchronized JsonArray list(final Game game) {
+    synchronized JsonArray list(final Game game) {
         JsonArray a = new JsonArray();
         if (game != forGame) {
             return a;
@@ -280,12 +297,12 @@ final class Rewind {
     }
 
 
-    static synchronized String labelOf(final int id) {
+    synchronized String labelOf(final int id) {
         int i = indexOf(id);
         return i < 0 ? null : history.get(i).label();
     }
 
-    private static int indexOf(final int id) {
+    private int indexOf(final int id) {
         for (int i = 0; i < history.size(); i++) {
             if (history.get(i).id == id) {
                 return i;
@@ -295,13 +312,13 @@ final class Rewind {
     }
 
     /** Nobody could be released to go back: forget it was asked. */
-    static synchronized void cancelRequest() {
+    synchronized void cancelRequest() {
         pending = null;
         pendingSaid = null;
     }
 
     /** Ask to go back to a moment; the seat waiting for priority is released next. */
-    static synchronized boolean request(final Game game, final int id, final String said) {
+    synchronized boolean request(final Game game, final int id, final String said) {
         int i = indexOf(id);
         if (game != forGame || i < 0 || i >= history.size() - 1) {
             return false;
@@ -312,7 +329,7 @@ final class Rewind {
     }
 
     /** Still not gone back (the engine would not let the choice be closed): the wish is dropped, once. */
-    static synchronized boolean giveUp(final int id) {
+    synchronized boolean giveUp(final int id) {
         if (pending == null || pending != id) {
             return false;
         }
@@ -320,7 +337,7 @@ final class Rewind {
         return true;
     }
 
-    static synchronized boolean isPending() {
+    synchronized boolean isPending() {
         return pending != null;
     }
 
@@ -329,7 +346,7 @@ final class Rewind {
      * the moment asked for and make it the present one. Returns what to tell
      * the players, or null if it could not be done.
      */
-    static synchronized String goToPending(final Game game) {
+    synchronized String goToPending(final Game game) {
         Integer id = pending;
         String said = pendingSaid;
         pending = null;
@@ -353,7 +370,7 @@ final class Rewind {
      * moment that throws again is left behind. Returns the step it went back
      * to, or null if there is none.
      */
-    static synchronized String recover(final Game game) {
+    synchronized String recover(final Game game) {
         if (game != forGame || history.isEmpty()) {
             return null;
         }
@@ -362,7 +379,7 @@ final class Rewind {
     }
 
     /** Restore a moment and hand priority back exactly there, for mainGameLoop. */
-    private static boolean restore(final Game game, final Entry target) {
+    private boolean restore(final Game game, final Entry target) {
         try {
             target.snapshot.restoreGameState(game);
             // Forge's restore adds what the stack is missing but never removes

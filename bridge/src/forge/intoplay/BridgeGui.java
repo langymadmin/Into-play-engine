@@ -151,7 +151,11 @@ public class BridgeGui extends AbstractGuiGame {
      */
     private PlayerView buttonOwner;
 
-    public BridgeGui(final Sink sink0) {
+    /** The table this screen is at: its game, and everything that goes with it. */
+    final Table table;
+
+    BridgeGui(final Table table0, final Sink sink0) {
+        table = table0;
         sink = sink0;
     }
 
@@ -183,7 +187,7 @@ public class BridgeGui extends AbstractGuiGame {
             latest.put(t + ":" + who, s);
         }
         if (sink != null) {
-            Reports.wire(getLocalPlayers() == null || getLocalPlayers().isEmpty() ? "" : getLocalPlayers().iterator().next().getName(), false, s);
+            table.wire.add(getLocalPlayers() == null || getLocalPlayers().isEmpty() ? "" : getLocalPlayers().iterator().next().getName(), false, s);
             sink.send(s);
         }
     }
@@ -334,7 +338,7 @@ public class BridgeGui extends AbstractGuiGame {
         return ask(o);
     }
 
-    private static JsonArray pileJson(final Iterable<forge.game.card.Card> cards) {
+    private JsonArray pileJson(final Iterable<forge.game.card.Card> cards) {
         JsonArray a = new JsonArray();
         if (cards != null) {
             for (forge.game.card.Card c : cards) {
@@ -571,18 +575,18 @@ public class BridgeGui extends AbstractGuiGame {
             }
         }
         o.add("stack", stack);
-        if (TheirSide.current != null) {
-            o.add("table", TheirSide.current.describe());
+        if (table.theirSide != null) {
+            o.add("table", table.theirSide.describe());
             // Each opponent's own, when there are several.
-            if (BridgeMain.OPPONENTS.size() > 1) {
+            if (table.opponents.size() > 1) {
                 JsonObject tables = new JsonObject();
-                for (String seatName : BridgeMain.OPPONENTS) {
-                    tables.add(seatName, TheirSide.current.describe(seatName));
+                for (String seatName : table.opponents) {
+                    tables.add(seatName, table.theirSide.describe(seatName));
                 }
                 o.add("tables", tables);
             }
         }
-        forge.game.Game game = BridgeMain.currentGame;
+        forge.game.Game game = table.game;
         if (game != null && game.getDayTime() != null) {
             o.addProperty("dayTime", game.isDay() ? "day" : "night");
         }
@@ -605,7 +609,7 @@ public class BridgeGui extends AbstractGuiGame {
         }
         // How many steps "take that back" can go (see Rewind).
         if (game != null) {
-            o.addProperty("rewind", Rewind.available(game));
+            o.addProperty("rewind", table.rewind.available(game));
         }
         PlayerView turn = gv.getPlayerTurn();
         o.addProperty("turnPlayer", turn == null ? null : turn.getName());
@@ -620,7 +624,7 @@ public class BridgeGui extends AbstractGuiGame {
      * them — and drawn by the panels the app already has for each.
      */
     private void playerState(final JsonObject s, final String name) {
-        forge.game.Game game = BridgeMain.currentGame;
+        forge.game.Game game = table.game;
         if (game == null) {
             return;
         }
@@ -684,7 +688,7 @@ public class BridgeGui extends AbstractGuiGame {
      * and nothing else, because power and counters are battlefield facts and
      * sending them for a card in a library is both meaningless and a leak.
      */
-    private static JsonObject card(final CardView c) {
+    private JsonObject card(final CardView c) {
         JsonObject j = new JsonObject();
         j.addProperty("id", c.getId());
         j.addProperty("name", c.getName());
@@ -735,7 +739,7 @@ public class BridgeGui extends AbstractGuiGame {
                 // The printed numbers too, so the screen can show when they
                 // changed (Tifa's landfall, an anthem, a pump): the card's art
                 // only ever shows what is printed.
-                forge.game.Game g = BridgeMain.currentGame;
+                forge.game.Game g = table.game;
                 forge.game.card.Card real = g == null ? null : g.findById(c.getId());
                 if (real != null && real.getCurrentState() != null) {
                     j.addProperty("basePower", real.getCurrentState().getBasePower());
@@ -783,8 +787,8 @@ public class BridgeGui extends AbstractGuiGame {
      * Read from its mana abilities, never activating one; a color chosen only
      * while it resolves is left out rather than guessed.
      */
-    private static String makes(final CardView c) {
-        forge.game.Game g = BridgeMain.currentGame;
+    private String makes(final CardView c) {
+        forge.game.Game g = table.game;
         forge.game.card.Card real = g == null ? null : g.findById(c.getId());
         if (real == null || (real.isCreature() && real.isSick())) {
             return "";
@@ -1202,7 +1206,7 @@ public class BridgeGui extends AbstractGuiGame {
         // Their turn: one window, at their end step, unless the screen asked
         // for more ("theirSteps"). Something on the stack still wakes us —
         // Forge only skips a step whose stack is empty.
-        if (playerTurn != null && (BridgeMain.isOffTable(playerTurn.getName()) || (versus && !isMine(playerTurn)))) {
+        if (playerTurn != null && (table.isOffTable(playerTurn.getName()) || (versus && !isMine(playerTurn)))) {
             return !theirStops.contains(phase);
         }
         return !stops.isEmpty() && !stops.contains(phase);
@@ -1322,7 +1326,7 @@ public class BridgeGui extends AbstractGuiGame {
         // ends at the table (they concede) rather than in the engine.
         JsonObject o = msg("gameOver");
         try {
-            forge.game.Game game = BridgeMain.currentGame;
+            forge.game.Game game = table.game;
             forge.game.GameOutcome out = game == null ? null : game.getOutcome();
             if (out != null) {
                 o.addProperty("draw", out.isDraw());
@@ -1570,7 +1574,7 @@ public class BridgeGui extends AbstractGuiGame {
             for (CardView b : blockers) {
                 ids.add(b.getId());
             }
-            Integer through = CardboardBlocks.wantedThrough(attacker.getId(), ids);
+            Integer through = table.blocks == null ? null : table.blocks.wantedThrough(attacker.getId(), ids);
             if (through != null) {
                 Map<CardView, Integer> auto = new java.util.HashMap<>();
                 int rest = damage - (defender != null ? through : 0);
@@ -1984,7 +1988,7 @@ public class BridgeGui extends AbstractGuiGame {
      * exiled face down) right now, and so not this screen's to name?
      */
     private boolean hidden(final int cardId) {
-        forge.game.Game game = BridgeMain.currentGame;
+        forge.game.Game game = table.game;
         if (!versus || game == null) {
             return false;
         }
@@ -2007,7 +2011,7 @@ public class BridgeGui extends AbstractGuiGame {
      * better a line missing than a card shown.
      */
     String redact(final String text) {
-        if (!versus || text == null || BridgeMain.currentGame == null) {
+        if (!versus || text == null || table.game == null) {
             return text;
         }
         String out = text;
@@ -2022,13 +2026,28 @@ public class BridgeGui extends AbstractGuiGame {
             if (!hidden(id)) {
                 continue;
             }
-            String name = BridgeMain.currentGame.findById(id).getName();
+            String name = table.game.findById(id).getName();
             out = out.replace(name + " (" + id + ")", "a card");
             if (out.contains(name)) {
                 return "a hidden card";
             }
         }
         return out;
+    }
+
+    /**
+     * Forge's "Waiting for..." notice, due in a quarter of a second. When the
+     * next input is there before it is even scheduled, that one has cancelled
+     * it already, and scheduling it threw in the middle of the game loop. There
+     * is nothing left to wait for then.
+     */
+    @Override
+    public void awaitNextInput() {
+        try {
+            super.awaitNextInput();
+        } catch (IllegalStateException cancelled) {
+            cancelAwaitNextInput();
+        }
     }
 
     /** Two real players: this gui speaks for one of them (see BridgeMain.runVersus). */
@@ -2086,9 +2105,9 @@ public class BridgeGui extends AbstractGuiGame {
     }
 
     /** Every off-table seat, first one first (several in multiplayer). */
-    static JsonArray opponentsJson() {
+    JsonArray opponentsJson() {
         JsonArray a = new JsonArray();
-        BridgeMain.OPPONENTS.forEach(a::add);
+        table.opponents.forEach(a::add);
         return a;
     }
 
@@ -2172,7 +2191,7 @@ public class BridgeGui extends AbstractGuiGame {
         // for both seats would quietly remove the ability to respond.
         // Every off-table seat, when there are several opponents.
         if (event instanceof GameEventTurnBegan && offTableSeat != null && !NO_AUTOPASS) {
-          for (String seatName : BridgeMain.OPPONENTS) {
+          for (String seatName : table.opponents) {
             // The cast is necessary: autoPassCancel is on IGameController but
             // autoPassUntilEndOfTurn is not — only the human controller has it.
             if (controllerFor(seatName) instanceof forge.player.PlayerControllerHuman h) {
@@ -2216,8 +2235,8 @@ public class BridgeGui extends AbstractGuiGame {
         // passing.
         if ((event instanceof forge.game.event.GameEventSpellResolved
                 || event instanceof forge.game.event.GameEventSpellRemovedFromStack)
-                && BridgeMain.currentGame != null && BridgeMain.currentGame.getStack().isEmpty() && !NO_AUTOPASS) {
-            for (String seatName : BridgeMain.OPPONENTS) {
+                && table.game != null && table.game.getStack().isEmpty() && !NO_AUTOPASS) {
+            for (String seatName : table.opponents) {
                 if (controllerFor(seatName) instanceof forge.player.PlayerControllerHuman h && !h.mayAutoPass()) {
                     h.autoPassUntilEndOfTurn();
                 }
@@ -2228,8 +2247,8 @@ public class BridgeGui extends AbstractGuiGame {
         // creature dying), chosen by its own EventVisualizer; the screen plays
         // the file, served from Forge's res/sound (see SoundFiles).
         try {
-            if (soundVisualizer == null && BridgeMain.currentGame != null) {
-                for (forge.game.player.Player p : BridgeMain.currentGame.getPlayers()) {
+            if (soundVisualizer == null && table.game != null) {
+                for (forge.game.player.Player p : table.game.getPlayers()) {
                     if (BridgeMain.SEAT.equals(p.getName())) {
                         soundVisualizer = new forge.sound.EventVisualizer(p.getLobbyPlayer());
                     }

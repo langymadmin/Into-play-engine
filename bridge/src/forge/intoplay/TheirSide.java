@@ -59,14 +59,11 @@ import java.util.Set;
     private final List<Card> creatureMarks = new ArrayList<>();
     private final Set<String> graveyardTypes = new LinkedHashSet<>();
 
-    static volatile TheirSide current;
-
     TheirSide(final Game game0, final BridgeGui gui0, final String seat0, final String offTable0) {
         game = game0;
         gui = gui0;
         seat = seat0;
         offTable = offTable0;
-        current = this;
     }
 
     /**
@@ -220,7 +217,7 @@ import java.util.Set;
     // ------------------------------------------------------------------
 
     /** Our permanents they control, and the timestamp of each change. */
-    private static final java.util.Map<Integer, Long> taken = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<Integer, Long> taken = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * Their Threads of Disloyalty, Act of Treason, Control Magic on one of
@@ -242,7 +239,7 @@ import java.util.Set;
     /** {@link #take} for a named opponent (null: the first). */
     void takeFor(final Card c, final String seatName) {
         String was = focus;
-        focus = seatName != null && BridgeMain.isOffTable(seatName) ? seatName : null;
+        focus = seatName != null && gui.table.isOffTable(seatName) ? seatName : null;
         try {
             take(c);
         } finally {
@@ -253,7 +250,7 @@ import java.util.Set;
     /** {@link #putOnBattlefield} for a named opponent (null: the first). */
     Card putOnBattlefieldFor(final String name, final boolean enters, final String seatName) {
         String was = focus;
-        focus = seatName != null && BridgeMain.isOffTable(seatName) ? seatName : null;
+        focus = seatName != null && gui.table.isOffTable(seatName) ? seatName : null;
         try {
             return putOnBattlefield(name, enters);
         } finally {
@@ -424,7 +421,7 @@ import java.util.Set;
      */
     void apply(final JsonObject in) {
         String was = focus;
-        focus = in.has("seat") && BridgeMain.isOffTable(in.get("seat").getAsString()) ? in.get("seat").getAsString() : null;
+        focus = in.has("seat") && gui.table.isOffTable(in.get("seat").getAsString()) ? in.get("seat").getAsString() : null;
         try {
             applyFocus(in);
         } finally {

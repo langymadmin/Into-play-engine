@@ -38,22 +38,31 @@ final class Reports {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS");
     private static final long STARTED = System.currentTimeMillis();
 
-    private static final Deque<String> wire = new ArrayDeque<>();
+    /** One table's newest messages. */
+    static final class Wire {
+        private final Deque<String> lines = new ArrayDeque<>();
 
-    /** One message to ({@code in} false) or from a screen; cut short, the newest kept. */
-    static void wire(final String seat, final boolean in, final String json) {
-        String line = LocalDateTime.now().format(CLOCK) + (in ? " <- " : " -> ") + seat + " "
-                + (json.length() > KEEP_CHARS ? json.substring(0, KEEP_CHARS) + "…" : json);
-        synchronized (wire) {
-            wire.addLast(line);
-            while (wire.size() > KEEP_MESSAGES) {
-                wire.removeFirst();
+        /** One message to ({@code in} false) or from a screen; cut short, the newest kept. */
+        void add(final String seat, final boolean in, final String json) {
+            String line = LocalDateTime.now().format(CLOCK) + (in ? " <- " : " -> ") + seat + " "
+                    + (json.length() > KEEP_CHARS ? json.substring(0, KEEP_CHARS) + "…" : json);
+            synchronized (lines) {
+                lines.addLast(line);
+                while (lines.size() > KEEP_MESSAGES) {
+                    lines.removeFirst();
+                }
+            }
+        }
+
+        java.util.List<String> all() {
+            synchronized (lines) {
+                return new java.util.ArrayList<>(lines);
             }
         }
     }
 
     /** Writes a report; the folder's name, or null when it could not be. */
-    static synchronized String write(final Game game, final String seat, final JsonObject in) {
+    static synchronized String write(final Wire wire, final Game game, final String seat, final JsonObject in) {
         try {
             String when = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
             Path to = DIR.resolve(when);
@@ -65,9 +74,7 @@ final class Reports {
             screen.remove("note");
             put(to, "screen.json", screen.toString());
             put(to, "engine.json", health().toString());
-            synchronized (wire) {
-                put(to, "messages.txt", String.join("\n", wire));
-            }
+            put(to, "messages.txt", String.join("\n", wire.all()));
             if (game != null) {
                 try {
                     forge.game.GameState gs = new forge.game.GameState();
@@ -197,6 +204,7 @@ final class Reports {
         Runtime r = Runtime.getRuntime();
         o.addProperty("memoryUsedMb", (r.totalMemory() - r.freeMemory()) >> 20);
         o.addProperty("memoryMaxMb", r.maxMemory() >> 20);
+        o.add("tables", BridgeServer.count());
         // "Are the new cards in?" - the newest set nearly all of whose cards the
         // engine can play. Knowing a set's list is not the same: that arrives
         // months before the cards.

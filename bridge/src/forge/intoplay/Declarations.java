@@ -142,7 +142,7 @@ final class Declarations {
                     if (delta > 0) {
                         Player them = me;
                         for (Player p : game.getPlayers()) {
-                            if (BridgeMain.isOffTable(p.getName())) {
+                            if (gui.table.isOffTable(p.getName())) {
                                 them = p;
                             }
                         }
@@ -292,8 +292,8 @@ final class Declarations {
                 // one of ours changes control (and comes back from "Their
                 // table", where it is then listed). See TheirSide.take.
                 case "take": {
-                    if (card == null || TheirSide.current == null) { return; }
-                    TheirSide.current.takeFor(card, in.has("seat") ? in.get("seat").getAsString() : null);
+                    if (card == null || gui.table.theirSide == null) { return; }
+                    gui.table.theirSide.takeFor(card, in.has("seat") ? in.get("seat").getAsString() : null);
                     said = card.getName() + " is theirs now";
                     break;
                 }
@@ -413,8 +413,8 @@ final class Declarations {
                     return;
             }
             game.getAction().checkStateEffects(true);
-            if (BridgeMain.currentForwarder != null) {
-                BridgeMain.currentForwarder.flush();
+            if (gui.table.forwarder != null) {
+                gui.table.forwarder.flush();
             }
             System.out.println("declared: " + said);
             // The engine's own events already narrate the result in the log;
@@ -468,7 +468,7 @@ final class Declarations {
 
     /** Spells added by hand ("spells"), so taking one back removes ours first. */
     private static final java.util.Set<SpellAbility> TABLE_SPELLS =
-            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+            java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
 
     private static byte manaColor(final String c) {
         switch (c.toUpperCase()) {
