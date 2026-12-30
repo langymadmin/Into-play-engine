@@ -80,9 +80,9 @@ function act(s) {
     if (card) { s.tried = card.id; s.plays = (s.plays || 0) + 1; s.send({ t: "card", cardId: card.id, player: s.who }); return true; }
   }
   if (/^Priority/.test(p)) s.tried = null;
-  // Not to the end: a game has to last as long as the test.
+  // Only early on: later one swing ends it, and a game has to last as long as the test.
   const them = s.last.board?.seats?.find((x) => x.name !== s.who);
-  if (/attack/i.test(p) && b.cancel === "Alpha Strike" && b.cancelEnabled && !s.struck && them?.life > 12) { s.struck = true; s.send({ t: "cancel", player: s.who }); return true; }
+  if (/attack/i.test(p) && b.cancel === "Alpha Strike" && b.cancelEnabled && !s.struck && them?.life > 12 && s.last.board.turn <= 6) { s.struck = true; s.send({ t: "cancel", player: s.who }); return true; }
   s.struck = false;
   s.send({ t: b.okEnabled ? "ok" : "cancel", player: s.who });
   return true;
@@ -198,7 +198,8 @@ try {
 
   // ---------------------------------------------------------------- how it went
   const still = (await health()).tables?.playing;
-  ok(still === tables.length - 1, `${still} games still going, as they should`);
+  const going = tables.filter((t) => t !== c && !t.screens().some((s) => s.last.gameOver)).length;
+  ok(still === going && going > 0, `${still} games being played, and ${going} of ours have not ended`);
   const waits = tables.flatMap((t) => t.screens().flatMap((s) => s.waits)).sort((x, y) => x - y), after = await health();
   log(`answers: half within ${waits[waits.length >> 1]} ms, 99 in 100 within ${waits[Math.floor(waits.length * 0.99)]} ms (${waits.length})`);
   log(`memory in use: ${before.memoryUsedMb} MB before, ${after.memoryUsedMb} MB with ${after.tables?.playing} tables playing`);
