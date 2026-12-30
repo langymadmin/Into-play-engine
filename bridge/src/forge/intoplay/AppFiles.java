@@ -130,6 +130,28 @@ final class AppFiles extends SimpleChannelInboundHandler<FullHttpRequest> {
             });
             return;
         }
+        // Google's sign-in from this address: see SignIn.
+        if (res == null && "/signin.json".equals(uri)) {
+            final String host = String.valueOf(req.headers().get(HttpHeaderNames.HOST));
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                FullHttpResponse r = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK,
+                        Unpooled.copiedBuffer("{\"here\":" + SignIn.here(host) + "}", java.nio.charset.StandardCharsets.UTF_8));
+                r.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json");
+                r.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
+                r.headers().set(HttpHeaderNames.CONTENT_LENGTH, r.content().readableBytes());
+                ctx.writeAndFlush(r).addListener(ChannelFutureListener.CLOSE);
+            });
+            return;
+        }
+        if (res == null && (uri.startsWith("/__/auth/") || uri.startsWith("/__/firebase/")) && !uri.contains("..")) {
+            final String page = req.uri();
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                FullHttpResponse r = passedOn(java.net.http.HttpRequest.newBuilder(java.net.URI.create(SignIn.PAGES + page)).GET());
+                r.headers().set(HttpHeaderNames.CONTENT_LENGTH, r.content().readableBytes());
+                ctx.writeAndFlush(r).addListener(ChannelFutureListener.CLOSE);
+            });
+            return;
+        }
         // The app's own API routes live in the website's worker (Archidekt's
         // proxy among them): passed on to it, so the homepage served from here
         // works as on the website.
