@@ -1,0 +1,13 @@
+# Discarding by an ability: Wild Mongrel (discard one), Merfolk Looter (draw, then discard), Faithless Looting (discard two).
+humanlife=20
+humanhand=Faithless Looting;Lightning Bolt;Giant Growth;Forest;Llanowar Elves;Opt
+humanbattlefield=Forest;Forest;Mountain;Mountain;Island;Wild Mongrel;Merfolk Looter
+humanlibrary=Forest;Swamp;Island;Plains;Mountain;Shock;Duress;Ponder
+humangraveyard=
+ailife=20
+aihand=
+aibattlefield=
+turn=3
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
