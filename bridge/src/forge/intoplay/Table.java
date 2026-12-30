@@ -561,6 +561,26 @@ final class Table {
         return c != null && (code.equals(c) || seatOfCode(c) != null);
     }
 
+    /** The two players' voice call (see AppFiles /voice): a name nobody could guess, new for every pair. */
+    private volatile String voice = java.util.UUID.randomUUID().toString();
+
+    /**
+     * The call at this table and who is asking to be in it, for the seat whose code
+     * this is; null for anybody else. The other player is told, to join as well.
+     * The voice service hears a number for each player, not a name.
+     */
+    String[] voiceFor(final String given) {
+        String seat = seatOfCode(given);
+        if (seat == null || pair.size() != 2) {
+            return null;
+        }
+        JsonObject o = new JsonObject();
+        o.addProperty("t", "voice");
+        o.addProperty("who", seat);
+        pair.keySet().stream().filter(s -> !s.equals(seat)).forEach(s -> sendSeat(s, o.toString()));
+        return new String[] {"ip3-" + voice, seat.equals(hostSeat) ? "player-1" : "player-2"};
+    }
+
     /** May this address come in at all? */
     boolean letsIn(final String uri) {
         java.util.Map<String, String> q = BridgeServer.query(uri);
@@ -803,6 +823,7 @@ final class Table {
         openTable = setup.has("open") && setup.get("open").getAsBoolean() && !setup.has("resume");
         waitingSince = System.currentTimeMillis();
         versusHost = setup;
+        voice = java.util.UUID.randomUUID().toString();
         versusHostChannel = ch;
         client = ch;
         System.out.println("versus: " + nameOf(setup, "Player 1") + " is waiting for a second player");

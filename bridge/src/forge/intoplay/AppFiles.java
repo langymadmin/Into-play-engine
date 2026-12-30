@@ -113,6 +113,23 @@ final class AppFiles extends SimpleChannelInboundHandler<FullHttpRequest> {
             res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-cache");
             root = null;
         }
+        // Talking at the table: a pass for the voice service, only for the two who
+        // sit there. The website makes it; this asks, so that the call's name is
+        // never a player's to say.
+        if (res == null && "/voice".equals(uri)) {
+            final java.util.Map<String, String> qs = BridgeServer.query(req.uri());
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                String room = qs.getOrDefault("room", "").trim(), code = qs.getOrDefault("code", "").trim();
+                com.google.gson.JsonObject known = BridgeServer.check(room, code);
+                Table t = known.has("ok") && known.get("ok").getAsBoolean() ? BridgeServer.table(room) : null;
+                String[] call = t == null ? null : t.voiceFor(code);
+                FullHttpResponse r = call == null ? new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.FORBIDDEN) : voicePass(call[0], call[1]);
+                r.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
+                r.headers().set(HttpHeaderNames.CONTENT_LENGTH, r.content().readableBytes());
+                ctx.writeAndFlush(r).addListener(ChannelFutureListener.CLOSE);
+            });
+            return;
+        }
         // The app's own API routes live in the website's worker (Archidekt's
         // proxy among them): passed on to it, so the homepage served from here
         // works as on the website.
@@ -171,12 +188,22 @@ final class AppFiles extends SimpleChannelInboundHandler<FullHttpRequest> {
             .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
             .connectTimeout(java.time.Duration.ofSeconds(10)).build();
 
+    private static FullHttpResponse voicePass(final String room, final String who) {
+        com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+        o.addProperty("room", room);
+        o.addProperty("identity", who);
+        return passedOn(java.net.http.HttpRequest.newBuilder(java.net.URI.create(WEBSITE + "/api/livekit-token"))
+                .header("Content-Type", "application/json").POST(java.net.http.HttpRequest.BodyPublishers.ofString(o.toString())));
+    }
+
     /** A GET passed on to the website's worker, its answer passed back. */
     private static FullHttpResponse website(final String uri) {
+        return passedOn(java.net.http.HttpRequest.newBuilder(java.net.URI.create(WEBSITE + uri)).GET());
+    }
+
+    private static FullHttpResponse passedOn(final java.net.http.HttpRequest.Builder ask) {
         try {
-            java.net.http.HttpResponse<byte[]> r = HTTP.send(
-                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(WEBSITE + uri))
-                            .timeout(java.time.Duration.ofSeconds(25)).GET().build(),
+            java.net.http.HttpResponse<byte[]> r = HTTP.send(ask.timeout(java.time.Duration.ofSeconds(25)).build(),
                     java.net.http.HttpResponse.BodyHandlers.ofByteArray());
             FullHttpResponse res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1,
                     HttpResponseStatus.valueOf(r.statusCode()), Unpooled.wrappedBuffer(r.body()));
