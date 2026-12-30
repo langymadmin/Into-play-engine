@@ -136,7 +136,7 @@ try {
   // ---------------------------------------------------------------- the door, while they play
   const [a, b, c] = tables;
   const says = async (query) => { const s = await new Screen("?", query).open(); await until(() => s.last.denied || s.last.idle || s.last.open || s.last.lobby, 4000); return s; };
-  const wrong = await says({ device: secret("x1"), room: a.room, code: a.code === "0000" ? "0001" : "0000" });
+  const wrong = await says({ device: secret("x1"), room: a.room, code: "none" });
   ok(wrong.last.denied && !wrong.last.board && !wrong.last.open, "a wrong code is turned away");
   const nowhere = await says({ device: secret("x2"), room: "0999", code: a.code });
   ok(nowhere.last.denied, "a room that isn't there is turned away, whatever the code");
@@ -155,11 +155,11 @@ try {
   ok(await until(() => h2.last.open && h2.last.room?.room === a.room), "the host's device comes back to its game by its secret alone");
   a.h = h2;
   await b.g.close();
-  const g2 = await new Screen(b.g.who, { device: b.g.query.device, last: b.room, code: b.code, seat: b.g.who }).open();
+  const g2 = await new Screen(b.g.who, { device: b.g.query.device, last: b.room, code: b.g.last.room.code, seat: b.g.who }).open();
   g2.foreign = b.g.foreign; b.g.foreign = null;
   ok(await until(() => g2.last.open && g2.last.room?.room === b.room), "the second player comes back to the seat kept for them");
   b.g = g2;
-  const p = await new Screen("phone", { device: secret("p"), role: "hand", room: b.room, code: b.code, seat: b.g.who }).open();
+  const p = await new Screen("phone", { device: secret("p"), role: "hand", room: b.room, code: b.g.last.room.code, seat: b.g.who }).open();
   p.foreign = b.g.foreign;
   p.send({ t: "board" });
   ok(await until(() => p.last.board?.seats?.find((s) => s.name === b.g.who)?.hand), "a phone opens the hand at its own table");
@@ -207,7 +207,7 @@ try {
   tables.forEach((t) => { t.stop = true; });
   await Promise.all(playing);
   // Tables are left as they were found: closed.
-  tables.forEach((t) => t.h.send({ t: "endTable", code: t.code }));
+  tables.forEach((t) => t.h.send({ t: "endTable", code: t.h.last.room.code }));
   ok(await until(() => tables.every((t) => t === c || t.h.last.idle)), "every table can be ended by its own screen");
   await Promise.all(tables.flatMap((t) => t.screens().map((s) => s.close())));
 } catch (e) { fail(e.stack || String(e)); }

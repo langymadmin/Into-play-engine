@@ -19,10 +19,11 @@ class Screen {
   constructor(name, query = "") { Object.assign(this, { name, query, last: {}, all: [] }); }
   async open() {
     this.last = {};
-    this.ws = new WebSocket(`${url}?code=${code}${this.query}`);
+    this.ws = new WebSocket(`${url}?code=${this.code || code}${this.query}`);
     this.ws.addEventListener("message", (e) => {
       const m = JSON.parse(String(e.data));
       this.last[m.t] = m; this.all.push(m);
+      if (m.t === "room") this.code = m.code; // each player's own, once a game is dealt
       if (m.t === "buttons" || m.t === "prompt") (this[m.t] ||= {})[m.player] = m;
       if (m.t === "confirm" && m.id != null) this.send({ t: "choose", id: m.id, picked: [1] });
       if (m.t === "fatal") check(false, `${this.name}: the engine stopped: ${m.text}`);
@@ -51,7 +52,15 @@ ann.send({ t: "start", versus: true, deck: deck("Forest", "Grizzly Bears"), deck
 await bob.next("lobby", () => true, 3000);
 const [you] = await did(() => bob.send({ t: "join", deck: deck("Mountain", "Hill Giant"), deckName: "Giants", name: "Bob", code }), ann.next("you"), bob.next("you"));
 check(you?.host === true && bob.last.you?.host === false, "each knows whose table it is");
+check(ann.code !== bob.code && ann.code !== code && bob.code !== code, "each player has a code of their own, and the one to join with is spent");
+phone.code = ann.code;
 await phone.open();
+const peek = new Screen("peek", "&role=hand&seat=Ann");
+peek.code = bob.code; await peek.open(); await sleep(500);
+check(!JSON.stringify(peek.all).includes('"Forest"'), "the other player's code does not open this player's hand");
+peek.ws.close();
+ann.send({ t: "declare", what: "draw", n: 1 });
+check(/nothing moves by hand/.test((await ann.next("tell"))?.lines?.join() || ""), "between two players nothing is declared by hand");
 
 // Up to Ann's first main phase, then a land: taken back, and the land is in hand again.
 const settle = async (stop, ms = 12000) => { for (let i = 0; i < ms / 120; i++) { if (stop()) return true; for (const s of [ann, bob]) { if (i % 4 === 0) s.send({ t: "board" }); const p = s.prompt?.[s.name]?.text || "", b = s.buttons?.[s.name]; if (/keep/i.test(p) && b?.okEnabled) s.ok(); } await sleep(120); } return false; };
@@ -115,7 +124,7 @@ const re = ann.next("regroup", () => true, 1);
 const stranger = new WebSocket(url), heard = await new Promise((r) => { stranger.onmessage = (e) => r(JSON.parse(String(e.data))); setTimeout(() => r(null), 3000); });
 stranger.close();
 check(heard?.t === "denied", "a stranger opening the address meanwhile gets nothing");
-check(bob.last.room?.code === code, "the one who joined knows the room and code too");
+check(bob.last.room?.room === ann.last.room?.room && bob.code !== ann.code, "after a rematch and a reconnect the codes are still their own");
 ann.ws.close(); ann.query = "&seat=Ann"; await ann.open();
 check((ann.last.regroup || await ann.next("regroup"))?.ready === true, "a reload while choosing comes back to it");
 await re;

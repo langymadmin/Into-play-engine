@@ -319,9 +319,8 @@ final class Table {
 
     /** Who asked to take back, waiting for the other player's answer. */
     private volatile String pendingRewindFrom;
-    /** The two-player game's host: their seat and signed-in account (see check). */
+    /** The two-player game's host. */
     volatile String hostSeat;
-    volatile String hostUid;
     /** The moment they asked to go back to. */
     private volatile int pendingRewindTo = -1;
 
@@ -517,41 +516,128 @@ final class Table {
     // code ({"t":"room"}); /room/check only answers yes or no.
 
     final String room;
-    final String code;
+    //
+    // Between two players each has a code of their own, told to them when the
+    // game is dealt: it opens their seat and their hand, and not the other
+    // player's. The one the friend joined with is spent then.
+
+    volatile String code;
+    private final java.util.Map<String, String> seatCodes = new java.util.concurrent.ConcurrentHashMap<>();
+    /** The host lets anybody in who is here (see Lobby), not only who has the code. */
+    private volatile boolean openTable;
+    private volatile long waitingSince;
 
     private String roomJson() {
-        return "{\"t\":\"room\",\"room\":\"" + room + "\",\"code\":\"" + code + "\"}";
+        return roomJson(null);
+    }
+
+    private String roomJson(final String seat) {
+        String c = seat == null ? code : seatCodes.getOrDefault(seat, code);
+        return "{\"t\":\"room\",\"room\":\"" + room + "\",\"code\":\"" + c + "\"}";
     }
 
     /** A URI or message carrying the right code ("code=1234" / {"code":"1234"}). */
     boolean codeIn(final String uri) {
-        return uri != null && (uri.matches(".*[?&]code=" + code + "(&.*)?$")
-                // The device that opened the table needs no code to it.
-                || (!device.isEmpty() && device.equals(BridgeServer.query(uri).get("device"))));
+        // The device that opened the table needs no code to it.
+        return uri != null && (code.equals(BridgeServer.query(uri).get("code")) || ownDevice(uri));
+    }
+
+    private boolean ownDevice(final String uri) {
+        return !device.isEmpty() && device.equals(BridgeServer.query(uri).get("device"));
+    }
+
+    /** Whose code this is, between two players. */
+    private String seatOfCode(final String c) {
+        return seatCodes.entrySet().stream().filter(e -> e.getValue().equals(c)).map(java.util.Map.Entry::getKey).findFirst().orElse(null);
+    }
+
+    /** The seat this address may take, between two players: with that seat's code, or as the table's own device. */
+    private String seatIn(final String uri) {
+        String by = seatOfCode(BridgeServer.query(uri).get("code"));
+        return by != null ? by : ownDevice(uri) ? hostSeat : null;
+    }
+
+    boolean knows(final String c) {
+        return c != null && (code.equals(c) || seatOfCode(c) != null);
+    }
+
+    /** May this address come in at all? */
+    boolean letsIn(final String uri) {
+        java.util.Map<String, String> q = BridgeServer.query(uri);
+        return knows(q.get("code")) || ownDevice(uri) || (q.containsKey("open") && openTable && waiting());
+    }
+
+    /** A host is here, waiting for a second player. */
+    boolean waiting() {
+        Channel c = versusHostChannel;
+        return versusHost != null && c != null && c.isActive();
+    }
+
+    /** The same, for the list of tables: an open one with its room, to join it by. */
+    JsonObject waitingFor() {
+        JsonObject o = new JsonObject(), h = versusHost;
+        o.addProperty("host", nameOf(h, "Player 1"));
+        o.addProperty("format", h == null ? "" : word(h, "format"));
+        o.addProperty("open", openTable);
+        o.addProperty("since", (System.currentTimeMillis() - waitingSince) / 1000);
+        if (openTable) {
+            o.addProperty("room", room);
+        }
+        return o;
+    }
+
+    /** Two players at a game, or null. */
+    com.google.gson.JsonArray players() {
+        if (!versusLive() && regroup == null) {
+            return null;
+        }
+        com.google.gson.JsonArray a = new com.google.gson.JsonArray();
+        pair.keySet().forEach(a::add);
+        return a.size() == 2 ? a : null;
+    }
+
+    /** A short text a screen sent along. */
+    private static String word(final JsonObject o, final String key) {
+        String s = o.has(key) && o.get(key).isJsonPrimitive() ? o.get(key).getAsString().trim() : "";
+        return s.length() > 60 ? s.substring(0, 60) : s;
+    }
+
+    /**
+     * The game is over: what each of the two played, as their own screen named
+     * it. Not before, and never the list.
+     */
+    void addDecks(final JsonObject o) {
+        if (seatGuis.isEmpty()) {
+            return;
+        }
+        com.google.gson.JsonArray a = new com.google.gson.JsonArray();
+        pair.forEach((name, setup) -> {
+            JsonObject d = new JsonObject();
+            d.addProperty("name", name);
+            d.addProperty("archetype", word(setup, "archetype"));
+            d.addProperty("format", word(setup, "format"));
+            a.add(d);
+        });
+        o.add("decks", a);
     }
 
     /** For /room/check, asked with this table's room and code: what there is to join. */
-    JsonObject check(final String uid) {
+    JsonObject check(final String given) {
         JsonObject o = new JsonObject();
         o.addProperty("ok", true);
+        // Between two players the code says whose it is.
+        String seat = seatOfCode(given);
+        if (seat != null) {
+            o.addProperty("lobby", false);
+            o.addProperty("game", true);
+            o.addProperty("seat", seat);
+            return o;
+        }
         o.addProperty("lobby", versusHost != null);
         forge.game.Game g = game;
         o.addProperty("game", started.get() && gui != null && !gui.hasEnded() && g != null);
         if (versusHost != null) {
             o.addProperty("host", nameOf(versusHost, "Player 1"));
-        }
-        // Two players: their names, so a phone entering by room and code
-        // can say whose hand it is (one seat each).
-        if (versusLive()) {
-            o.addProperty("game", true);
-            com.google.gson.JsonArray s = new com.google.gson.JsonArray();
-            seatGuis.keySet().forEach(s::add);
-            o.add("seats", s);
-            // The host's own phone (signed in to the same account): their
-            // seat, so it does not have to ask whose hand it is.
-            if (uid != null && !uid.isEmpty() && uid.equals(hostUid) && hostSeat != null) {
-                o.addProperty("mine", hostSeat);
-            }
         }
         return o;
     }
@@ -688,6 +774,8 @@ final class Table {
         o.addProperty("t", "lobby");
         o.addProperty("host", nameOf(versusHost, "Player 1"));
         o.addProperty("youHost", youHost);
+        o.addProperty("open", openTable);
+        o.addProperty("format", word(versusHost, "format"));
         // Resuming a two-player game: the second player only has to come back.
         if (versusHost != null && versusHost.has("resume")) {
             JsonObject sv = saves.setup();
@@ -704,6 +792,9 @@ final class Table {
     /** The first player: their deck and name, waiting for the second. */
     private void hostVersus(final Channel ch, final JsonObject setup) {
         endEverything();
+        seatCodes.clear();
+        openTable = setup.has("open") && setup.get("open").getAsBoolean() && !setup.has("resume");
+        waitingSince = System.currentTimeMillis();
         versusHost = setup;
         versusHostChannel = ch;
         client = ch;
@@ -770,13 +861,13 @@ final class Table {
         nextFrom = null;
         nextWhat = null;
         regroup = null;
-        // Who hosts, and their account when signed in (their phone, entering
-        // by room and code, then goes straight to their hand).
         hostSeat = nameA;
-        if (host.has("hostUid")) {
-            hostUid = host.get("hostUid").getAsString();
-        } else if (old.isEmpty() && phones.isEmpty()) {
-            hostUid = null;
+        // Each their own key from here on; the same ones through a rematch.
+        if (!seatCodes.keySet().equals(java.util.Set.of(nameA, nameB))) {
+            seatCodes.clear();
+            seatCodes.put(nameA, BridgeServer.newCode());
+            seatCodes.put(nameB, BridgeServer.newCode());
+            code = BridgeServer.newCode();
         }
         BridgeGui ga = new BridgeGui(this, json -> sendSeat(nameA, json));
         BridgeGui gb = new BridgeGui(this, json -> sendSeat(nameB, json));
@@ -812,8 +903,8 @@ final class Table {
             you.addProperty("seat", n);
             you.addProperty("host", n.equals(hostSeat));
             you.addProperty("dealt", true);
-            // The code too: the one who joined comes back with it, and pairs a phone.
-            sendTablet(n, JsonParser.parseString(roomJson()).getAsJsonObject());
+            // Their code too: to come back with, and to pair a phone.
+            sendTablet(n, JsonParser.parseString(roomJson(n)).getAsJsonObject());
             sendTablet(n, you);
             announceSeatScreens(n);
         }
@@ -893,18 +984,24 @@ final class Table {
                 if (hs.requestUri() != null && hs.requestUri().contains("role=hand")) {
                     // A phone only with the room's code (in its pairing link, or
                     // typed on the landing page).
-                    if (!codeIn(hs.requestUri())) {
+                    // Versus: the phone of one player, by that player's own
+                    // code, joins their seat and hears only what they may see.
+                    String hand = seatOfCode(BridgeServer.query(hs.requestUri()).get("code"));
+                    if (hand == null && (!codeIn(hs.requestUri()) || versusLive() || regroup != null)) {
                         ctx.channel().writeAndFlush(new TextWebSocketFrame("{\"t\":\"denied\",\"why\":\"code\",\"hand\":true}"));
                         super.userEventTriggered(ctx, evt);
                         return;
                     }
-                    // Versus: the phone of one player ("seat=Name") joins that
-                    // player's seat and hears only what that player may see.
-                    java.util.regex.Matcher hm = java.util.regex.Pattern.compile("[?&]seat=([^&]+)").matcher(hs.requestUri());
-                    if (hm.find()) {
-                        String seat = java.net.URLDecoder.decode(hm.group(1), java.nio.charset.StandardCharsets.UTF_8);
+                    if (hand != null) {
+                        final String seat = hand;
                         BridgeGui sg = seatGuis.get(seat);
-                        if (sg != null) {
+                        if (sg == null) {
+                            // They are choosing decks for the next game: its hand comes here.
+                            handSeat.put(ctx.channel(), seat);
+                            channelSeat.put(ctx.channel(), seat);
+                            super.userEventTriggered(ctx, evt);
+                            return;
+                        } else {
                             handSeat.put(ctx.channel(), seat);
                             channelSeat.put(ctx.channel(), seat);
                             System.out.println("versus: " + seat + "'s phone joined");
@@ -915,22 +1012,6 @@ final class Table {
                             super.userEventTriggered(ctx, evt);
                             return;
                         }
-                    }
-                    // Two players: a phone must say whose hand it is (its seat,
-                    // from that player's own "Pair a phone"); without one it
-                    // would hear the host's hand.
-                    if (versusLive()) {
-                        // With the code: whose hand could it be (the phone asks).
-                        JsonObject d = new JsonObject();
-                        d.addProperty("t", "denied");
-                        d.addProperty("why", "seat");
-                        d.addProperty("hand", true);
-                        com.google.gson.JsonArray s = new com.google.gson.JsonArray();
-                        seatGuis.keySet().forEach(s::add);
-                        d.add("seats", s);
-                        ctx.channel().writeAndFlush(new TextWebSocketFrame(d.toString()));
-                        super.userEventTriggered(ctx, evt);
-                        return;
                     }
                     joined.add(ctx.channel());
                     System.out.println("hand screen joined");
@@ -945,13 +1026,13 @@ final class Table {
                 }
                 // Versus: a player's screen coming back ("seat=Name").
                 String uri = hs.requestUri() == null ? "" : hs.requestUri();
-                java.util.regex.Matcher sm = java.util.regex.Pattern.compile("[?&]seat=([^&]+)").matcher(uri);
-                if (sm.find() && !seatGuis.isEmpty()) {
-                    String seat = java.net.URLDecoder.decode(sm.group(1), java.nio.charset.StandardCharsets.UTF_8);
+                final String may = seatIn(uri);
+                if (!seatGuis.isEmpty() && (may != null || BridgeServer.query(uri).containsKey("seat"))) {
+                    String seat = may != null ? may : BridgeServer.query(uri).get("seat");
                     BridgeGui sg = seatGuis.get(seat);
-                    // Back to a seat: with the room's code (a seat name alone
-                    // is easy to guess).
-                    if (sg != null && !codeIn(uri)) {
+                    // Back to a seat: with that player's own code (a name
+                    // alone is easy to guess).
+                    if (sg != null && may == null) {
                         ctx.channel().writeAndFlush(new TextWebSocketFrame("{\"t\":\"denied\",\"why\":\"code\",\"game\":true}"));
                         super.userEventTriggered(ctx, evt);
                         return;
@@ -961,7 +1042,7 @@ final class Table {
                         seatChannels.put(seat, ctx.channel());
                         channelSeat.put(ctx.channel(), seat);
                         System.out.println("versus: " + seat + " reconnected");
-                        ctx.channel().writeAndFlush(new TextWebSocketFrame(roomJson()));
+                        ctx.channel().writeAndFlush(new TextWebSocketFrame(roomJson(seat)));
                         JsonObject you = new JsonObject();
                         you.addProperty("t", "you");
                         you.addProperty("seat", seat);
@@ -981,13 +1062,12 @@ final class Table {
                     }
                 }
                 // Choosing decks for the next game: back to that.
-                if (regroup != null && uri.contains("seat=") && codeIn(uri)) {
-                    java.util.regex.Matcher rm = java.util.regex.Pattern.compile("[?&]seat=([^&]+)").matcher(uri);
-                    String seat = rm.find() ? java.net.URLDecoder.decode(rm.group(1), java.nio.charset.StandardCharsets.UTF_8) : "";
+                if (regroup != null && may != null) {
+                    final String seat = may;
                     if (pair.containsKey(seat)) {
                         seatChannels.put(seat, ctx.channel());
                         channelSeat.put(ctx.channel(), seat);
-                        ctx.channel().writeAndFlush(new TextWebSocketFrame(roomJson()));
+                        ctx.channel().writeAndFlush(new TextWebSocketFrame(roomJson(seat)));
                         sendRegroup(seat);
                         presence(seat, true);
                         super.userEventTriggered(ctx, evt);
@@ -1015,7 +1095,7 @@ final class Table {
                 }
                 if (versusHost != null && ctx.channel() != versusHostChannel) {
                     // ...with the code. Without it: asked for the room and code.
-                    ctx.channel().writeAndFlush(new TextWebSocketFrame(codeIn(uri) ? lobbyJson(false)
+                    ctx.channel().writeAndFlush(new TextWebSocketFrame(letsIn(uri) ? lobbyJson(false)
                             : "{\"t\":\"denied\",\"why\":\"code\",\"lobby\":true}"));
                     super.userEventTriggered(ctx, evt);
                     return;
@@ -1032,6 +1112,7 @@ final class Table {
                 if (!seatGuis.isEmpty()) {
                     System.out.println("versus: the last two-player game is over or abandoned - cleared");
                     endEverything();
+                    seatCodes.clear();
                     gui = null;
                 }
                 // A game is already running: this is the tablet coming back —
@@ -1051,6 +1132,12 @@ final class Table {
                 // opens the address is asked for it rather than taking over.
                 if (live && !codeIn(uri)) {
                     ctx.channel().writeAndFlush(new TextWebSocketFrame("{\"t\":\"denied\",\"why\":\"code\",\"game\":true}"));
+                    super.userEventTriggered(ctx, evt);
+                    return;
+                }
+                // Somebody else's table, with nothing there to join any more.
+                if (BridgeServer.query(uri).containsKey("room") && !codeIn(uri)) {
+                    ctx.channel().writeAndFlush(new TextWebSocketFrame("{\"t\":\"denied\",\"why\":\"gone\"}"));
                     super.userEventTriggered(ctx, evt);
                     return;
                 }
@@ -1123,9 +1210,9 @@ final class Table {
             wire.add(String.valueOf(channelSeat.getOrDefault(ctx.channel(), "")), true, frame.text());
             // The second player joining a waiting versus game.
             if ("join".equals(t)) {
-                // Only with the room's code (typed on the landing page, or in
-                // the host's link).
-                if (!(in.has("code") && code.equals(in.get("code").getAsString()))) {
+                // With the table's code (typed, or in the host's link), or at
+                // an open table without.
+                if (!(openTable && waiting()) && !(in.has("code") && code.equals(in.get("code").getAsString()))) {
                     ctx.channel().writeAndFlush(new TextWebSocketFrame("{\"t\":\"denied\",\"why\":\"code\"}"));
                     return;
                 }
@@ -1151,7 +1238,8 @@ final class Table {
             // its own — with the room's code, so a passer-by cannot. The
             // game was saved as it went: it stays on offer to resume.
             if ("endTable".equals(t)) {
-                if (!(in.has("code") && code.equals(in.get("code").getAsString()))) {
+                String key = in.has("code") ? in.get("code").getAsString() : "";
+                if (!code.equals(key) && !(hostSeat != null && key.equals(seatCodes.get(hostSeat)))) {
                     ctx.channel().writeAndFlush(new TextWebSocketFrame("{\"t\":\"denied\",\"why\":\"code\"}"));
                     return;
                 }
@@ -1159,6 +1247,7 @@ final class Table {
                 saves.keepNext();
                 tellLeft(ctx.channel());
                 endEverything();
+                seatCodes.clear();
                 versusHost = null;
                 versusHostChannel = null;
                 versusOver = true;
@@ -1190,6 +1279,7 @@ final class Table {
                         saves.keepNext(); // a game cut short can be resumed
                         tellLeft(ctx.channel());
                         endEverything();
+                        seatCodes.clear();
                         versusOver = true;
                         gui = new BridgeGui(Table.this, Table.this::send);
                         ctx.channel().writeAndFlush(new TextWebSocketFrame(idleJson()));
@@ -1431,6 +1521,11 @@ final class Table {
                 // Something the opponent's cardboard did to our side, enacted
                 // through the engine's own actions. See Declarations.
                 case "declare":
+                    // Their cards are in the engine too: what they do, it does.
+                    if (!seatGuis.isEmpty()) {
+                        g.tell(java.util.List.of("The other player's cards are in the game too, so nothing moves by hand."));
+                        break;
+                    }
                     Declarations.apply(Table.this.game, g, BridgeMain.SEAT, in);
                     break;
                 // The table, defined from the panel: {graveyardTypes, creatures,

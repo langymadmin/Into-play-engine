@@ -36,11 +36,12 @@ const fails = [];
 const fail = (s) => { fails.push(s); console.log(`  FAIL    ${s}`); };
 const log = (...a) => console.log(`  ${String(Math.round((Date.now() - started) / 100) / 10).padStart(5)}s`, ...a);
 
+const codes = {};
 /** One screen: its socket, and the last of each message. */
 class Screen {
   constructor(name, who, query = "") { Object.assign(this, { name, who, query, last: {}, count: {}, bytes: 0, acted: 0, seen: 0 }); }
   async open() {
-    const q = [code && `code=${code}`, this.query].filter(Boolean).join("&");
+    const mine = codes[this.who] || code, q = [mine && `code=${mine}`, this.query].filter(Boolean).join("&");
     this.ws = new WebSocket(q ? `${url}?${q}` : url);
     this.ws.addEventListener("message", (e) => this.on(String(e.data)));
     await new Promise((r, j) => { this.ws.addEventListener("open", r); this.ws.addEventListener("error", () => j(new Error(`${this.name} could not connect`))); });
@@ -51,7 +52,7 @@ class Screen {
     const m = JSON.parse(raw);
     this.seen += 1; this.bytes += raw.length;
     this.count[m.t] = (this.count[m.t] || 0) + 1;
-    if (m.t === "room" && !code) code = m.code;
+    if (m.t === "room") { if (code) codes[this.who] = m.code; else code = m.code; } // each player's own, once a game is dealt
     if (m.t === "fatal") fail(`${this.name}: the engine stopped: ${m.text || raw.slice(0, 200)}`);
     if (m.t === "tell" && /tripped|could not/i.test(raw)) fail(`${this.name} was told: ${m.lines}`);
     if ((m.t === "prompt" || m.t === "buttons") && m.player) (this[m.t] ||= {})[m.player] = m;

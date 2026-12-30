@@ -207,19 +207,27 @@ public final class BridgeServer {
         // Asked for by name: that one, or none.
         if (!room.isEmpty()) {
             Table t = at(room);
-            return t != null && t.codeIn("?" + pairs(q)) ? t : "code";
+            String uri = "?" + pairs(q);
+            if (t != null && !t.codeIn(uri) && !q.containsKey("open") && tooMany(room)) {
+                return "wait";
+            }
+            if (t != null && t.letsIn(uri)) {
+                return t;
+            }
+            miss(room);
+            return q.containsKey("open") ? "gone" : "code";
         }
         // Where it was before, if it still has the key to it: its own table, a
         // phone's hand, or a seat that is being kept for it. Somebody else's
         // table with nothing left there for this screen is not one to end up at.
         Table before = last.isEmpty() ? null : at(last);
-        if (before != null && before.codeIn("?" + pairs(q))
+        if (before != null && before.letsIn("?" + pairs(q)) && !tooMany(last)
                 && (before.device.equals(device) || "hand".equals(q.get("role")) || before.keeps(q.get("seat")))) {
             return before;
         }
         if (last.isEmpty() && device.isEmpty() && !code.isEmpty()) {
             for (Table t : tables) {
-                if (t.code.equals(code)) {
+                if (t.knows(code)) {
                     return t;
                 }
             }
@@ -256,11 +264,9 @@ public final class BridgeServer {
         do {
             room = String.valueOf(1000 + RNG.nextInt(9000));
         } while (at(room) != null);
-        final java.util.Set<String> taken = new java.util.HashSet<>();
-        tables.forEach(t -> taken.add(t.code));
         do {
             code = String.format("%04d", RNG.nextInt(10000));
-        } while (taken.contains(code));
+        } while (used(code));
         Table t = new Table(device, room, code, folder, work, startOnConnect, run);
         tables.add(t);
         if (!device.isEmpty()) {
@@ -331,16 +337,64 @@ public final class BridgeServer {
         }
     }
 
+    private boolean used(final String code) {
+        return tables.stream().anyMatch(t -> t.knows(code));
+    }
+
+    /** A code nobody has. */
+    static String newCode() {
+        String c;
+        do {
+            c = String.format("%04d", RNG.nextInt(10000));
+        } while (running != null && running.used(c));
+        return c;
+    }
+
+    static Table table(final String room) {
+        BridgeServer s = running;
+        return s == null || room == null || room.isEmpty() ? null : s.at(room);
+    }
+
+    static List<Table> all() {
+        BridgeServer s = running;
+        return s == null ? List.of() : s.tables;
+    }
+
+    /**
+     * Four digits are soon guessed by a machine that may go on trying: after a
+     * dozen wrong ones in a minute a room takes no more until the minute is over.
+     */
+    private static final int GUESSES = 12;
+    private final Map<String, long[]> wrong = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void miss(final String room) {
+        long now = System.currentTimeMillis();
+        wrong.values().removeIf(w -> now - w[0] > 60_000);
+        if (at(room) != null) {
+            wrong.computeIfAbsent(room, r -> new long[] {now, 0})[1]++;
+        }
+    }
+
+    private boolean tooMany(final String room) {
+        long[] w = wrong.get(room);
+        return w != null && System.currentTimeMillis() - w[0] <= 60_000 && w[1] >= GUESSES;
+    }
+
     /** For /room/check: is there such a room, is the code right, and what is there to join. */
-    static JsonObject check(final String room, final String code, final String uid) {
+    static JsonObject check(final String room, final String code) {
         BridgeServer s = running;
         Table t = s == null ? null : s.at(room);
-        if (t == null || !t.code.equals(code)) {
+        boolean wait = t != null && s.tooMany(room);
+        if (t == null || wait || !t.knows(code)) {
+            if (t != null && !wait) {
+                s.miss(room);
+            }
             JsonObject no = new JsonObject();
             no.addProperty("ok", false);
+            no.addProperty("wait", wait);
             return no;
         }
-        return t.check(uid);
+        return t.check(code);
     }
 
     /** How many moments one table may remember now: all of them while there are few tables, never fewer than eight. */
@@ -375,6 +429,6 @@ public final class BridgeServer {
     }
 
     private static String pairs(final Map<String, String> q) {
-        return "code=" + q.getOrDefault("code", "") + "&device=" + q.getOrDefault("device", "");
+        return "code=" + q.getOrDefault("code", "") + "&device=" + q.getOrDefault("device", "") + (q.containsKey("open") ? "&open=1" : "");
     }
 }

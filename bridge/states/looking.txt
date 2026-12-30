@@ -1,0 +1,11 @@
+# Every way of looking at cards: scry 1 and 2, surveil 1 and 2, an order to choose, one of four, two piles.
+humanlife=20
+humanhand=Opt;Preordain;Consider;Ponder;Impulse;Fact or Fiction;Notion Rain;Brainstorm
+humanbattlefield=Island;Island;Island;Island;Island;Island;Island;Island;Island;Swamp;Swamp;Swamp;Swamp
+humanlibrary=Grizzly Bears;Lightning Bolt;Forest;Hill Giant;Shock;Serra Angel;Giant Growth;Plains;Llanowar Elves;Counterspell;Murder;Mountain;Craw Wurm;Duress;Swamp;Opt;Forest;Shock;Hill Giant;Plains;Island;Swamp;Mountain;Forest
+ailife=20
+ailibrary=Swamp;Swamp;Swamp;Swamp;Swamp;Swamp
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

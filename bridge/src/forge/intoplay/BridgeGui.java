@@ -1347,6 +1347,7 @@ public class BridgeGui extends AbstractGuiGame {
         } catch (RuntimeException e) {
             System.out.println("game outcome: " + e);
         }
+        table.addDecks(o);
         send(o);
     }
 
