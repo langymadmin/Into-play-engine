@@ -51,6 +51,8 @@ const phone = new Screen("Ann", "&role=hand&seat=Ann");
 ann.send({ t: "start", versus: true, deck: deck("Forest", "Grizzly Bears"), deckName: "Bears", first: "me", name: "Ann" });
 await bob.next("lobby", () => true, 3000);
 const [you] = await did(() => bob.send({ t: "join", deck: deck("Mountain", "Hill Giant"), deckName: "Giants", name: "Bob", code }), ann.next("you"), bob.next("you"));
+// Nobody sat down: then nothing below says anything about the game.
+if (!you) { console.log(`NOT RUN: no game was dealt (${bob.last.denied ? "the code was refused: pass --code, as the engine printed it" : "no answer to the join"})`); process.exit(2); }
 check(you?.host === true && bob.last.you?.host === false, "each knows whose table it is");
 check(ann.code !== bob.code && ann.code !== code && bob.code !== code, "each player has a code of their own, and the one to join with is spent");
 phone.code = ann.code;
