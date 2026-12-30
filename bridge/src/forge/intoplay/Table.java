@@ -130,7 +130,10 @@ final class Table {
     // the other one has walked away from.
     // ------------------------------------------------------------------
 
-    /** Who wants what next ("rematch" or "new"), waiting for the other player's answer. */
+    /** Both change cards with their sideboards: the same match, so whoever lost goes first. */
+    private volatile boolean siding;
+    private volatile String sideFirst;
+    /** Who wants what next ("rematch", "side": the same with sideboards, or "new"), waiting for the other player's answer. */
     private volatile String nextFrom;
     private volatile String nextWhat;
     /** Both have agreed on a new game and are choosing decks: who is ready, with what. */
@@ -166,7 +169,7 @@ final class Table {
 
     private void wantNext(final String from, final String what) {
         String other = otherSeat(from);
-        if (other == null || regroup != null || !("rematch".equals(what) || "new".equals(what))) {
+        if (other == null || regroup != null || !("rematch".equals(what) || "new".equals(what) || "side".equals(what))) {
             return;
         }
         // Both asked for the same: agreed.
@@ -234,7 +237,9 @@ final class Table {
                     names.get(1), screens.get(names.get(1)), pair.get(names.get(1)), first, phones, old);
             return;
         }
-        System.out.println("versus: new game, " + names.get(0) + " and " + names.get(1) + " choose decks");
+        siding = "side".equals(what);
+        sideFirst = siding ? first : null;
+        System.out.println("versus: " + (siding ? "sideboards, " : "new game, ") + names.get(0) + " and " + names.get(1) + " choose decks");
         endEverything();
         // The seats stay theirs while they choose, through a reload too.
         names.forEach(n -> {
@@ -262,6 +267,7 @@ final class Table {
         o.addProperty("host", seat.equals(hostSeat));
         o.addProperty("ready", r.containsKey(seat));
         o.addProperty("theyReady", r.containsKey(otherSeat(seat)));
+        o.addProperty("side", siding);
         sendSeat(seat, o.toString());
     }
 
@@ -289,7 +295,7 @@ final class Table {
         JsonObject host = r.get(a), guest = r.get(b);
         regroup = null;
         endEverything();
-        startPair(a, screens.get(a), host, b, screens.get(b), guest, firstOf(host, a, b), phones, java.util.Map.of());
+        startPair(a, screens.get(a), host, b, screens.get(b), guest, siding && sideFirst != null ? sideFirst : firstOf(host, a, b), phones, java.util.Map.of());
     }
 
     /**
