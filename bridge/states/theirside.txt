@@ -1,0 +1,13 @@
+# What the other side of the table looks like with a few things on it.
+humanlife=20
+humanhand=Shock;Forest
+humanbattlefield=Mountain;Mountain;Hill Giant
+humanlibrary=Forest;Forest;Forest;Forest;Forest;Forest
+ailife=20
+aihand=Shock;Giant Growth
+aibattlefield=Mountain|Tapped;Forest|Tapped;Swamp;Island;Hill Giant;Serra Angel|Tapped;Craw Wurm;Howling Mine
+ailibrary=Forest;Forest;Forest;Forest;Forest;Forest;Forest
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
