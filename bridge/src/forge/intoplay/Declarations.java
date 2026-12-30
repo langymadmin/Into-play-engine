@@ -61,7 +61,9 @@ final class Declarations {
         }
         game.getAction().invoke(() -> {
             try {
-                enact(game, gui, seatName, in, what);
+                Card on = in.has("cardId") ? find(game, in.get("cardId").getAsInt()) : null;
+                gui.table.rewind.declared(game, seatName, on == null ? "their effect" : "their effect on " + on.getName(),
+                        () -> enact(game, gui, seatName, in, what));
             } catch (RuntimeException e) {
                 // The pool this runs on swallows exceptions, which made a failed
                 // declaration indistinguishable from one never sent.

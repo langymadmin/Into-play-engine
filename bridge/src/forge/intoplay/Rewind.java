@@ -211,6 +211,26 @@ final class Rewind {
     }
 
     /**
+     * Something their cardboard did, said by hand while this seat has priority: an
+     * action like any other, to be taken back by itself. The moment before it
+     * is the present one, and what came after is remembered as the next.
+     */
+    synchronized void declared(final Game game, final String seat, final String what, final Runnable enact) {
+        boolean mine = inPriority && seat.equals(waitingSeat);
+        if (mine) {
+            remember(game);
+        }
+        enact.run();
+        if (mine && game == forGame && !history.isEmpty()) {
+            Entry before = history.get(history.size() - 1);
+            remember(game);
+            if (history.get(history.size() - 1) != before) {
+                before.chose.put(seat, what);
+            }
+        }
+    }
+
+    /**
      * The moment a seat's last action was made in: a tap on "Take back". Not
      * simply one moment back: with a creature just resolved, that is the
      * creature still on the stack, and it would only resolve again. Letting

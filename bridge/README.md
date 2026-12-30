@@ -208,6 +208,8 @@ that belongs to a game. Forge itself has been safe for several games in one JVM 
 
 - **Whose table.** Each browser keeps a secret (`device`) and always gets the table it opened. Anyone
   else needs its room and code. Someone opening the address with neither gets a table of their own.
+  Between two players each has a code of their own from the deal on, for their seat and hand alone. A
+  table can be open to anybody here: `/lobby` (`Lobby.java`) lists those, who is here and who is playing.
 - **Saves** are kept for each device, in `bridge/saves/<port>/<hash of the secret>`.
 - **Tidying.** An empty table goes after two minutes, a game nobody comes back to after twelve
   hours; that one stays on disk to resume.

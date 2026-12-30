@@ -586,14 +586,21 @@ final class Table {
         return o;
     }
 
-    /** Two players at a game, or null. */
+    /** Two players at a game, or null; also when one of them would rather not be seen. */
     com.google.gson.JsonArray players() {
-        if (!versusLive() && regroup == null) {
+        if (!versusLive() && regroup == null
+                || pair.values().stream().anyMatch(s -> s.has("hidden") && s.get("hidden").getAsBoolean())) {
             return null;
         }
         com.google.gson.JsonArray a = new com.google.gson.JsonArray();
         pair.keySet().forEach(a::add);
         return a.size() == 2 ? a : null;
+    }
+
+    /** What the two of them play, as the host's screen said. */
+    String format() {
+        JsonObject h = hostSeat == null ? null : pair.get(hostSeat);
+        return h == null ? "" : word(h, "format");
     }
 
     /** A short text a screen sent along. */
@@ -1268,6 +1275,14 @@ final class Table {
                     case "nextAnswer":
                         answerNext(seated, in.has("yes") && in.get("yes").getAsBoolean());
                         return;
+                    // What their own deck is, told from its cards while the game
+                    // goes on: the other one hears it when it is over (addDecks).
+                    case "kind": {
+                        JsonObject own = pair.get(seated);
+                        own.addProperty("archetype", word(in, "archetype"));
+                        own.addProperty("format", word(in, "format"));
+                        return;
+                    }
                     case "nextOff":
                         dropNext(seated);
                         return;

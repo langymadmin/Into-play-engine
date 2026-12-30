@@ -121,7 +121,10 @@ final class Lobby {
             }
             JsonArray two = t.players();
             if (two != null) {
-                playing.add(two);
+                JsonObject g = new JsonObject();
+                g.add("players", two);
+                g.addProperty("format", t.format());
+                playing.add(g);
             }
         }
         if (mine != null) {
