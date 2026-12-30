@@ -2139,6 +2139,45 @@ public class BridgeGui extends AbstractGuiGame {
      */
     private static final boolean NO_AUTOPASS = "1".equals(System.getenv("NO_AUTOPASS"));
 
+    /** Forge's own game log: who cast what at whom, damage, combat. */
+    private final forge.game.GameLogFormatter teller = new forge.game.GameLogFormatter(new forge.game.GameLog());
+
+    /** One event in words, for the log; empty when it is bookkeeping. */
+    private String sentence(final GameEvent event) {
+        try {
+            forge.game.GameLogEntry e = event.visit(teller);
+            if (e != null && e.type() != forge.game.GameLogEntryType.MANA && e.type() != forge.game.GameLogEntryType.PHASE) {
+                return e.message() == null ? "" : e.message();
+            }
+            return event instanceof forge.game.event.GameEventCardChangeZone cz ? moved(cz) : "";
+        } catch (RuntimeException e) {
+            return ""; // a log line is never worth a game
+        }
+    }
+
+    /** The moves Forge's log leaves out: draws, discards, cards milled and brought back. */
+    private String moved(final forge.game.event.GameEventCardChangeZone cz) {
+        if (cz.card() == null || cz.from() == null || cz.to() == null || cz.card().getOwner() == null) {
+            return "";
+        }
+        String who = cz.card().getOwner().getName(), what = hidden(cz.card().getId()) ? "a card" : cz.card().getName();
+        forge.game.zone.ZoneType from = cz.from().zoneType(), to = cz.to().zoneType();
+        return switch (to) {
+            case Hand -> switch (from) {
+                case Library -> who + " drew a card";
+                case Battlefield, Graveyard, Exile -> what + " returned to " + who + "'s hand from the " + from.name().toLowerCase();
+                default -> "";
+            };
+            case Graveyard -> from == forge.game.zone.ZoneType.Hand ? who + " discarded " + what
+                    : from == forge.game.zone.ZoneType.Library ? who + " milled " + what : "";
+            case Battlefield -> from == forge.game.zone.ZoneType.Graveyard || from == forge.game.zone.ZoneType.Exile || from == forge.game.zone.ZoneType.Library
+                    ? what + " entered from the " + from.name().toLowerCase() : "";
+            case Exile -> from == forge.game.zone.ZoneType.Stack || from == forge.game.zone.ZoneType.Battlefield ? "" : what + " was exiled from the " + from.name().toLowerCase();
+            case Library -> from == forge.game.zone.ZoneType.Battlefield ? what + " went into " + who + "'s library" : "";
+            default -> "";
+        };
+    }
+
     /**
      * Every state change in the game passes through here, which is what Into
      * Play's event log has wanted all along: a record written by the thing that
@@ -2166,6 +2205,8 @@ public class BridgeGui extends AbstractGuiGame {
         JsonObject o = msg("event");
         o.addProperty("kind", event.getClass().getSimpleName());
         o.addProperty("text", redact(String.valueOf(event)));
+        // The same as a sentence for the players' log, or nothing worth one.
+        o.addProperty("log", redact(sentence(event)));
         // A card moving: which, whose, from where to where — the screen shows
         // the other player's discards and exiles big (see bridge3 zoneNote).
         if (event instanceof forge.game.event.GameEventCardChangeZone cz && cz.card() != null) {

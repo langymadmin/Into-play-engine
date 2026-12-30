@@ -1,0 +1,11 @@
+# Cards that go from the library to the graveyard, a few at a time.
+humanlife=20
+humanhand=Thought Scour;Stitcher's Supplier;Glimpse the Unthinkable
+humanbattlefield=Island;Island;Swamp;Swamp;Swamp
+humanlibrary=Lightning Bolt;Grizzly Bears;Shock;Forest;Hill Giant;Serra Angel;Murder;Plains;Forest;Forest
+ailife=20
+ailibrary=Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
