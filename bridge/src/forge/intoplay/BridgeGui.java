@@ -816,10 +816,16 @@ public class BridgeGui extends AbstractGuiGame {
         send(o);
     }
 
+    /** How often this seat was really asked something: tells a choice from an automatic pass (Rewind). */
+    volatile int prompts;
+
     @Override
     public void updateButtons(final PlayerView owner, final String label1, final String label2,
                               final boolean enable1, final boolean enable2, final boolean focus1) {
         buttonOwner = owner;
+        if (enable1) {
+            prompts++;
+        }
         JsonObject o = msg("buttons");
         o.addProperty("player", owner == null ? null : owner.getName());
         o.addProperty("ok", label1);
@@ -1285,6 +1291,12 @@ public class BridgeGui extends AbstractGuiGame {
                     o.addProperty("winner", out.getWinningLobbyPlayer().getName());
                 }
                 o.addProperty("turn", out.getLastTurnNumber());
+                // Someone gave up: the other player is told who.
+                for (forge.game.player.Player p : game.getRegisteredPlayers()) {
+                    if (p.getOutcome() != null && p.getOutcome().lossState == forge.game.player.GameLossReason.Conceded) {
+                        o.addProperty("conceded", p.getName());
+                    }
+                }
                 if (out.getWinCondition() != null) {
                     o.addProperty("how", String.valueOf(out.getWinCondition()));
                 }

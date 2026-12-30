@@ -60,6 +60,12 @@ final class Rewind {
         final String whose;
         /** What had just happened, as the game log says it. */
         final String after;
+        /** The libraries, in order: a card drawn or looked for since is not nothing. */
+        String libraries;
+        /** Who put the top of the stack there, or null when it is empty. */
+        String topOf;
+        /** What each seat chose here, when it was really asked: a card's name, or "" for passing. */
+        final java.util.Map<String, String> chose = new java.util.HashMap<>();
 
         Entry(final GameSnapshot snapshot0, final String key0, final java.util.Set<Integer> stackIds0, final String priority0,
               final int turn0, final String step0, final String whose0, final String after0) {
@@ -95,6 +101,12 @@ final class Rewind {
     static volatile boolean inPriority;
     /** Who that is. */
     static volatile String waitingSeat;
+    /**
+     * Who is choosing attackers or blockers. No priority to stop in, but the
+     * very next thing after it is one: the choice is closed as it stands and
+     * the game goes back from there.
+     */
+    static volatile String declaring;
 
     private Rewind() { }
 
@@ -142,8 +154,18 @@ final class Rewind {
             } catch (RuntimeException e) {
                 after = "";
             }
-            history.add(new Entry(snap, key, ids, pr == null ? null : pr.getName(), ph.getTurn(), step,
-                    ph.getPlayerTurn() == null ? null : ph.getPlayerTurn().getName(), after));
+            Entry e = new Entry(snap, key, ids, pr == null ? null : pr.getName(), ph.getTurn(), step,
+                    ph.getPlayerTurn() == null ? null : ph.getPlayerTurn().getName(), after);
+            StringBuilder lib = new StringBuilder();
+            for (Player p : game.getPlayers()) {
+                p.getCardsIn(ZoneType.Library).forEach(c -> lib.append(c.getId()).append(','));
+                lib.append('|');
+            }
+            e.libraries = lib.toString();
+            if (!game.getStack().isEmpty() && game.getStack().peek().getActivatingPlayer() != null) {
+                e.topOf = game.getStack().peek().getActivatingPlayer().getName();
+            }
+            history.add(e);
             while (history.size() > KEEP) {
                 history.remove(0);
             }
@@ -152,6 +174,78 @@ final class Rewind {
             // never the game.
             System.out.println("rewind: snapshot failed: " + e);
         }
+    }
+
+    /**
+     * What a seat did with the present moment: something played or activated,
+     * or (null or empty) a pass. Only when it was really asked; the engine
+     * passes many moments by itself.
+     */
+    static synchronized void chose(final Game game, final String seat, final List<forge.game.spellability.SpellAbility> what) {
+        if (game != forGame || history.isEmpty()) {
+            return;
+        }
+        String name = "";
+        if (what != null && !what.isEmpty()) {
+            Card c = what.get(0).getHostCard();
+            name = c == null || c.isFaceDown() || what.get(0).isCastFaceDown() ? "a face-down card" : c.getName();
+        }
+        history.get(history.size() - 1).chose.put(seat, name);
+    }
+
+    /**
+     * The moment a seat's last action was made in: a tap on "Take back". Not
+     * simply one moment back: with a creature just resolved, that is the
+     * creature still on the stack, and it would only resolve again. Letting
+     * one's own spell resolve is therefore no action of its own; playing
+     * something is, and so is passing (the step, the turn, or their spell).
+     * -1 when there is none.
+     */
+    static synchronized int lastActionOf(final Game game, final String seat) {
+        if (game != forGame) {
+            return -1;
+        }
+        for (int i = history.size() - 2; i >= 0; i--) {
+            Entry e = history.get(i);
+            String did = e.chose.get(seat);
+            if (did != null && !(did.isEmpty() && seat.equals(e.topOf))) {
+                return e.id;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Whether going back there touches only this seat: the same turn and step,
+     * nobody else has chosen anything since, and no library has moved. A land
+     * just played or tapped: no need to ask the other player for that.
+     */
+    static synchronized boolean onlyOurs(final int id, final String seat) {
+        int i = indexOf(id);
+        if (i < 0) {
+            return false;
+        }
+        Entry from = history.get(i), now = history.get(history.size() - 1);
+        if (from.turn != now.turn || !java.util.Objects.equals(from.step, now.step) || !java.util.Objects.equals(from.libraries, now.libraries)) {
+            return false;
+        }
+        for (int k = i; k < history.size(); k++) {
+            if (history.get(k).chose.keySet().stream().anyMatch(s -> !s.equals(seat))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** That moment in words: "before Grizzly Bears, turn 3". */
+    static synchronized String actionLabel(final int id, final String seat) {
+        int i = indexOf(id);
+        if (i < 0) {
+            return null;
+        }
+        Entry e = history.get(i);
+        String did = e.chose.get(seat);
+        return did == null || did.isEmpty() ? e.label() : "before " + did + ", turn " + e.turn;
     }
 
     /** How many moments can be gone back to. */
@@ -185,10 +279,6 @@ final class Rewind {
         return a;
     }
 
-    /** The moment just before the present one (plain "take that back"), or -1. */
-    static synchronized int previous(final Game game) {
-        return game == forGame && history.size() >= 2 ? history.get(history.size() - 2).id : -1;
-    }
 
     static synchronized String labelOf(final int id) {
         int i = indexOf(id);
@@ -221,6 +311,15 @@ final class Rewind {
         return true;
     }
 
+    /** Still not gone back (the engine would not let the choice be closed): the wish is dropped, once. */
+    static synchronized boolean giveUp(final int id) {
+        if (pending == null || pending != id) {
+            return false;
+        }
+        cancelRequest();
+        return true;
+    }
+
     static synchronized boolean isPending() {
         return pending != null;
     }
@@ -243,6 +342,7 @@ final class Rewind {
         while (history.size() > i + 1) {
             history.remove(history.size() - 1);
         }
+        target.chose.clear(); // chosen again from here
         return restore(game, target) ? (said != null ? said : "Back to " + target.label() + ".") : null;
     }
 

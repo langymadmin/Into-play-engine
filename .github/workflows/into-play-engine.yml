@@ -116,6 +116,12 @@ jobs:
             kill $SERVER 2>/dev/null || true
             exit 1
           }
+          node bridge/between-games.mjs ws://localhost:8099/play --code "$CODE" || {
+            echo "::error::conceding, a rematch or a new game between two tablets went wrong"
+            grep -v "not assigned to any set" bridge-server.log | tail -30
+            kill $SERVER 2>/dev/null || true
+            exit 1
+          }
           kill $SERVER 2>/dev/null || true
 
       # The one card, end to end, and the reason the fork exists: Lightning

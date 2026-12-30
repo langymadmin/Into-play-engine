@@ -1,0 +1,14 @@
+# A narrow screen: six different creatures wrap onto two or three rows. Attack
+# with all of them, then with only the lower ones: none may cover another.
+humanlife=20
+humanhand=Giant Growth;Forest;Grizzly Bears
+humanbattlefield=Grizzly Bears;Llanowar Elves;Shivan Dragon;Hill Giant;Craw Wurm;Trained Armodon;Mountain;Mountain;Forest;Forest
+humanlibrary=Forest;Forest;Forest;Forest;Forest;Forest
+humangraveyard=
+ailife=20
+aihand=
+aibattlefield=
+turn=3
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

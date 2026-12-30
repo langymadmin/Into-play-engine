@@ -103,6 +103,10 @@ public final class BridgeServer {
     private final java.util.Map<Channel, String> channelSeat = new java.util.concurrent.ConcurrentHashMap<>();
     /** The two-player game has reached its end (or failed). */
     private volatile boolean versusOver;
+    /** Which two-player game that is about: an old one ends after the next has begun. */
+    private volatile Object versusGame;
+    /** What each player of it plays, for a rematch: name to start message, host first. */
+    private volatile java.util.LinkedHashMap<String, JsonObject> pair = new java.util.LinkedHashMap<>();
 
     /**
      * A two-player game still being played: not over, and at least one of
@@ -135,6 +139,199 @@ public final class BridgeServer {
         return null;
     }
 
+    // ------------------------------------------------------------------
+    // Between games, two players: a rematch or a new game is asked of the
+    // other one, and leaving is told. Nobody is left looking at a game that
+    // the other one has walked away from.
+    // ------------------------------------------------------------------
+
+    /** Who wants what next ("rematch" or "new"), waiting for the other player's answer. */
+    private volatile String nextFrom;
+    private volatile String nextWhat;
+    /** Both have agreed on a new game and are choosing decks: who is ready, with what. */
+    private volatile java.util.Map<String, JsonObject> regroup;
+
+    private String otherSeat(final String seat) {
+        return pair.keySet().stream().filter(s -> !s.equals(seat)).findFirst().orElse(null);
+    }
+
+    /** To a player's tablet only: a question for two is asked once, not on the phone as well. */
+    private boolean sendTablet(final String seat, final JsonObject o) {
+        Channel c = seat == null ? null : seatChannels.get(seat);
+        if (c == null || !c.isActive()) {
+            return false;
+        }
+        c.writeAndFlush(new TextWebSocketFrame(o.toString()));
+        return true;
+    }
+
+    private static JsonObject says(final String t, final String who) {
+        JsonObject o = new JsonObject();
+        o.addProperty("t", t);
+        o.addProperty("who", who);
+        return o;
+    }
+
+    private JsonObject nextAsk() {
+        JsonObject o = says("nextAsk", nextFrom);
+        o.addProperty("what", nextWhat);
+        o.addProperty("over", versusOver);
+        return o;
+    }
+
+    private void wantNext(final String from, final String what) {
+        String other = otherSeat(from);
+        if (other == null || regroup != null || !("rematch".equals(what) || "new".equals(what))) {
+            return;
+        }
+        // Both asked for the same: agreed.
+        if (other.equals(nextFrom) && what.equals(nextWhat)) {
+            goNext();
+            return;
+        }
+        nextFrom = from;
+        nextWhat = what;
+        JsonObject said = says("nextSaid", other);
+        said.addProperty("what", what);
+        said.addProperty("said", sendTablet(other, nextAsk()) ? "asked" : "away");
+        sendTablet(from, said);
+    }
+
+    private void answerNext(final String by, final boolean yes) {
+        String from = nextFrom;
+        if (from == null || from.equals(by)) {
+            return;
+        }
+        if (yes) {
+            goNext();
+            return;
+        }
+        JsonObject said = says("nextSaid", by);
+        said.addProperty("what", nextWhat);
+        said.addProperty("said", "no");
+        nextFrom = null;
+        nextWhat = null;
+        sendTablet(from, said);
+    }
+
+    /** The one who asked thinks better of it: the question goes away over there. */
+    private void dropNext(final String from) {
+        if (from.equals(nextFrom)) {
+            nextFrom = null;
+            nextWhat = null;
+            sendTablet(otherSeat(from), says("nextOff", from));
+        }
+    }
+
+    private synchronized void goNext() {
+        String what = nextWhat;
+        nextFrom = null;
+        nextWhat = null;
+        java.util.List<String> names = new java.util.ArrayList<>(pair.keySet());
+        if (what == null || names.size() != 2) {
+            return;
+        }
+        // Whoever lost goes first; a game stopped half way is tossed for.
+        String first = null;
+        forge.game.Game last = BridgeMain.currentGame;
+        if (versusOver && last != null && last.getOutcome() != null && !last.getOutcome().isDraw()
+                && last.getOutcome().getWinningLobbyPlayer() != null) {
+            first = otherSeat(last.getOutcome().getWinningLobbyPlayer().getName());
+        }
+        java.util.Map<String, Channel> screens = new java.util.HashMap<>(seatChannels);
+        java.util.Map<Channel, String> phones = new java.util.HashMap<>(handSeat);
+        java.util.Map<String, BridgeGui> old = new java.util.HashMap<>(seatGuis);
+        if ("rematch".equals(what)) {
+            System.out.println("versus: rematch, " + names.get(0) + " vs " + names.get(1));
+            pair.values().forEach(s -> s.remove("resume"));
+            endEverything();
+            startPair(names.get(0), screens.get(names.get(0)), pair.get(names.get(0)),
+                    names.get(1), screens.get(names.get(1)), pair.get(names.get(1)), first, phones, old);
+            return;
+        }
+        System.out.println("versus: new game, " + names.get(0) + " and " + names.get(1) + " choose decks");
+        endEverything();
+        // The seats stay theirs while they choose, through a reload too.
+        names.forEach(n -> {
+            Channel c = screens.get(n);
+            if (c != null) {
+                seatChannels.put(n, c);
+                channelSeat.put(c, n);
+            }
+        });
+        phones.forEach((c, n) -> {
+            handSeat.put(c, n);
+            channelSeat.put(c, n);
+        });
+        regroup = new java.util.concurrent.ConcurrentHashMap<>();
+        names.forEach(this::sendRegroup);
+    }
+
+    private void sendRegroup(final String seat) {
+        java.util.Map<String, JsonObject> r = regroup;
+        if (r == null) {
+            return;
+        }
+        JsonObject o = says("regroup", otherSeat(seat));
+        o.addProperty("you", seat);
+        o.addProperty("host", seat.equals(hostSeat));
+        o.addProperty("ready", r.containsKey(seat));
+        o.addProperty("theyReady", r.containsKey(otherSeat(seat)));
+        sendSeat(seat, o.toString());
+    }
+
+    /** A deck chosen for the new game ("off": still choosing after all). Both there: dealt. */
+    private synchronized void ready(final String seat, final JsonObject in) {
+        java.util.Map<String, JsonObject> r = regroup;
+        if (r == null) {
+            return;
+        }
+        if (in.has("off")) {
+            r.remove(seat);
+        } else {
+            JsonObject s = in.deepCopy();
+            s.addProperty("name", seat);
+            r.put(seat, s);
+        }
+        if (r.size() < 2) {
+            pair.keySet().forEach(this::sendRegroup);
+            return;
+        }
+        java.util.List<String> names = new java.util.ArrayList<>(pair.keySet());
+        String a = names.get(0), b = names.get(1);
+        java.util.Map<String, Channel> screens = new java.util.HashMap<>(seatChannels);
+        java.util.Map<Channel, String> phones = new java.util.HashMap<>(handSeat);
+        JsonObject host = r.get(a), guest = r.get(b);
+        regroup = null;
+        endEverything();
+        startPair(a, screens.get(a), host, b, screens.get(b), guest, firstOf(host, a, b), phones, java.util.Map.of());
+    }
+
+    /**
+     * This screen is done with the two-player game (it left, or starts
+     * something else): the other player's screen is told, not left hanging.
+     */
+    private void tellLeft(final Channel by) {
+        String gone = channelSeat.get(by);
+        seatChannels.forEach((seat, c) -> {
+            if (c != by && c.isActive()) {
+                String who = gone != null ? gone : otherSeat(seat);
+                JsonObject o = says("left", who == null ? "The other player" : who);
+                o.addProperty("host", seat.equals(hostSeat));
+                sendSeat(seat, o.toString());
+            }
+        });
+        nextFrom = null;
+        nextWhat = null;
+        regroup = null;
+        // While choosing decks there is no game whose end lets go of the seats.
+        if (seatGuis.isEmpty()) {
+            seatChannels.clear();
+            channelSeat.clear();
+            handSeat.clear();
+        }
+    }
+
     /** Who asked to take back, waiting for the other player's answer. */
     private volatile String pendingRewindFrom;
     /** The two-player game's host: their seat and signed-in account (see check). */
@@ -148,9 +345,8 @@ public final class BridgeServer {
      * for both of them — so the other player is asked, told what it was, and
      * the game waits for nothing: they answer when they like (Allow / No).
      */
-    private void askRewind(final forge.game.Game game, final String from, final int to) {
+    private void askRewind(final forge.game.Game game, final String from, final int to, final String where) {
         BridgeGui asker = seatGuis.get(from);
-        String where = Rewind.labelOf(to);
         if (where == null || Rewind.available(game) <= 0) {
             if (asker != null) {
                 asker.tell(java.util.List.of("Nothing to take back yet."));
@@ -179,9 +375,10 @@ public final class BridgeServer {
      * and starts the game again from there (every screen is redrawn then).
      */
     private void goBack(final forge.game.Game game, final int to, final String said, final java.util.List<BridgeGui> guis) {
-        if (!Rewind.inPriority) {
+        final String choosing = Rewind.declaring;
+        if (!Rewind.inPriority && choosing == null) {
             for (BridgeGui gg : guis) {
-                gg.tell(java.util.List.of("Answer the question on screen first — then Take back works."));
+                gg.tell(java.util.List.of("Answer the question on screen first, then Take back works."));
             }
             return;
         }
@@ -191,7 +388,14 @@ public final class BridgeServer {
             }
             return;
         }
-        String seat = Rewind.waitingSeat;
+        String seat = Rewind.inPriority ? Rewind.waitingSeat : choosing;
+        if (!Rewind.inPriority) {
+            work.schedule(() -> {
+                if (Rewind.giveUp(to)) {
+                    guis.forEach(gg -> gg.tell(java.util.List.of("Finish this choice first, then Take back works.")));
+                }
+            }, 4, java.util.concurrent.TimeUnit.SECONDS);
+        }
         java.util.List<BridgeGui> all = new java.util.ArrayList<>(seatGuis.values());
         if (gui != null) {
             all.add(gui);
@@ -220,7 +424,7 @@ public final class BridgeServer {
         // a cleared browser) can take theirs back.
         if (withSeats) {
             com.google.gson.JsonArray s = new com.google.gson.JsonArray();
-            seatGuis.keySet().forEach(s::add);
+            (regroup != null ? pair : seatGuis).keySet().forEach(s::add);
             o.add("seats", s);
         }
         return o.toString();
@@ -523,33 +727,87 @@ public final class BridgeServer {
             b = b + " 2";
         }
         final String nameA = a, nameB = b;
+        startPair(nameA, hostCh, host, nameB, ch, guestSetup, firstOf(host, nameA, nameB), java.util.Map.of(), java.util.Map.of());
+    }
+
+    private static java.util.Map<String, Channel> seatsOf(final String a, final Channel ca, final String b, final Channel cb) {
+        java.util.Map<String, Channel> m = new java.util.HashMap<>();
+        m.put(a, ca);
+        m.put(b, cb);
+        return m;
+    }
+
+    /** Who goes first, as the host chose: "me" is the host, "them" the guest. */
+    private static String firstOf(final JsonObject host, final String a, final String b) {
+        String f = host.has("first") ? host.get("first").getAsString() : "toss";
+        return "me".equals(f) ? a : "them".equals(f) ? b : null;
+    }
+
+    /**
+     * Deal a game for two, one gui and one screen each. A rematch brings each
+     * player's phones and stops (`old` guis) along.
+     */
+    private void startPair(final String nameA, final Channel hostCh, final JsonObject host,
+                           final String nameB, final Channel ch, final JsonObject guestSetup, final String first,
+                           final java.util.Map<Channel, String> phones, final java.util.Map<String, BridgeGui> old) {
+        java.util.LinkedHashMap<String, JsonObject> two = new java.util.LinkedHashMap<>();
+        two.put(nameA, host);
+        two.put(nameB, guestSetup);
+        pair = two;
+        nextFrom = null;
+        nextWhat = null;
+        regroup = null;
         // Who hosts, and their account when signed in (their phone, entering
         // by room and code, then goes straight to their hand).
         hostSeat = nameA;
-        hostUid = host.has("hostUid") ? host.get("hostUid").getAsString() : null;
+        if (host.has("hostUid")) {
+            hostUid = host.get("hostUid").getAsString();
+        } else if (old.isEmpty() && phones.isEmpty()) {
+            hostUid = null;
+        }
         BridgeGui ga = new BridgeGui(json -> sendSeat(nameA, json));
         BridgeGui gb = new BridgeGui(json -> sendSeat(nameB, json));
         seatGuis.put(nameA, ga);
         seatGuis.put(nameB, gb);
-        seatChannels.put(nameA, hostCh);
-        seatChannels.put(nameB, ch);
-        channelSeat.put(hostCh, nameA);
-        channelSeat.put(ch, nameB);
+        for (java.util.Map.Entry<String, Channel> e : seatsOf(nameA, hostCh, nameB, ch).entrySet()) {
+            // A screen that dropped comes back to its seat by itself.
+            if (e.getValue() != null) {
+                seatChannels.put(e.getKey(), e.getValue());
+                channelSeat.put(e.getValue(), e.getKey());
+            }
+        }
+        lastSeatSeen = System.currentTimeMillis();
+        phones.forEach((c, n) -> {
+            if (c.isActive()) {
+                handSeat.put(c, n);
+                channelSeat.put(c, n);
+            }
+        });
         for (BridgeGui g : java.util.List.of(ga, gb)) {
             g.setStops(java.util.List.of("MAIN1", "COMBAT_DECLARE_ATTACKERS", "MAIN2", "END_OF_TURN"));
         }
+        ga.inheritStops(old.get(nameA));
+        gb.inheritStops(old.get(nameB));
         gui = ga;
         versusHost = null;
         versusHostChannel = null;
         started.set(true);
-        // Who goes first, as the host chose: "me" is the host, "them" the guest.
-        String f = host.has("first") ? host.get("first").getAsString() : "toss";
-        String first = "me".equals(f) ? nameA : "them".equals(f) ? nameB : null;
         // Each screen is told which seat it is, to come back to it after a reconnect.
-        hostCh.writeAndFlush(new TextWebSocketFrame("{\"t\":\"you\",\"seat\":" + com.google.gson.JsonParser.parseString("\"" + nameA.replace("\"", "") + "\"") + "}"));
-        ch.writeAndFlush(new TextWebSocketFrame("{\"t\":\"you\",\"seat\":" + com.google.gson.JsonParser.parseString("\"" + nameB.replace("\"", "") + "\"") + "}"));
+        for (String n : java.util.List.of(nameA, nameB)) {
+            JsonObject you = new JsonObject();
+            you.addProperty("t", "you");
+            you.addProperty("seat", n);
+            you.addProperty("host", n.equals(hostSeat));
+            you.addProperty("dealt", true);
+            // The code too: the one who joined comes back with it, and pairs a phone.
+            sendTablet(n, JsonParser.parseString(roomJson()).getAsJsonObject());
+            sendTablet(n, you);
+            announceSeatScreens(n);
+        }
         System.out.println("versus: " + nameA + " vs " + nameB);
         versusOver = false;
+        final Object mine = new Object();
+        versusGame = mine;
         forge.util.ThreadUtil.invokeInGameThread(() -> {
             try {
                 BridgeMain.runVersus(ga, new BridgeMain.JsonPair(nameA, host), gb, new BridgeMain.JsonPair(nameB, guestSetup), first);
@@ -559,8 +817,11 @@ public final class BridgeServer {
                 ga.sendFatal(String.valueOf(t));
                 gb.sendFatal(String.valueOf(t));
             } finally {
-                // Over: its seats no longer make this table "full".
-                versusOver = true;
+                // Over: its seats no longer make this table "full". Not when
+                // the next one is already being played on them.
+                if (versusGame == mine) {
+                    versusOver = true;
+                }
             }
         });
     }
@@ -620,6 +881,15 @@ public final class BridgeServer {
      */
     private void announceScreens() {
         send("{\"t\":\"screens\",\"hands\":" + joined.size() + "}");
+    }
+
+    /** A player's screen dropped, or is back: the other player sees why nothing moves. */
+    private void presence(final String seat, final boolean here) {
+        if (seat != null && pair.containsKey(seat)) {
+            JsonObject o = says("away", seat);
+            o.addProperty("on", !here);
+            sendTablet(otherSeat(seat), o);
+        }
     }
 
     private void send(final String json) {
@@ -717,12 +987,44 @@ public final class BridgeServer {
                         channelSeat.put(ctx.channel(), seat);
                         System.out.println("versus: " + seat + " reconnected");
                         ctx.channel().writeAndFlush(new TextWebSocketFrame(roomJson()));
+                        JsonObject you = new JsonObject();
+                        you.addProperty("t", "you");
+                        you.addProperty("seat", seat);
+                        you.addProperty("host", seat.equals(hostSeat));
+                        ctx.channel().writeAndFlush(new TextWebSocketFrame(you.toString()));
                         for (String m : sg.catchUp()) {
                             ctx.channel().writeAndFlush(new TextWebSocketFrame(m));
+                        }
+                        announceSeatScreens(seat);
+                        presence(seat, true);
+                        // Asked while they were away: asked now.
+                        if (nextFrom != null && !nextFrom.equals(seat)) {
+                            sendTablet(seat, nextAsk());
                         }
                         super.userEventTriggered(ctx, evt);
                         return;
                     }
+                }
+                // Choosing decks for the next game: back to that.
+                if (regroup != null && uri.contains("seat=") && codeIn(uri)) {
+                    java.util.regex.Matcher rm = java.util.regex.Pattern.compile("[?&]seat=([^&]+)").matcher(uri);
+                    String seat = rm.find() ? java.net.URLDecoder.decode(rm.group(1), java.nio.charset.StandardCharsets.UTF_8) : "";
+                    if (pair.containsKey(seat)) {
+                        seatChannels.put(seat, ctx.channel());
+                        channelSeat.put(ctx.channel(), seat);
+                        ctx.channel().writeAndFlush(new TextWebSocketFrame(roomJson()));
+                        sendRegroup(seat);
+                        presence(seat, true);
+                        super.userEventTriggered(ctx, evt);
+                        return;
+                    }
+                }
+                // Anyone else opening the address meanwhile: the table is taken.
+                if (regroup != null) {
+                    ctx.channel().writeAndFlush(new TextWebSocketFrame(codeIn(uri) ? fullJson(true)
+                            : "{\"t\":\"denied\",\"why\":\"code\",\"game\":true}"));
+                    super.userEventTriggered(ctx, evt);
+                    return;
                 }
                 // Versus: the host is waiting for a second player — this screen
                 // may be that player. It is shown the lobby; nothing starts.
@@ -880,6 +1182,7 @@ public final class BridgeServer {
                 }
                 System.out.println("table: ended by its own screen");
                 Saves.keepNext();
+                tellLeft(ctx.channel());
                 endEverything();
                 versusHost = null;
                 versusHostChannel = null;
@@ -890,6 +1193,36 @@ public final class BridgeServer {
                 ctx.channel().writeAndFlush(new TextWebSocketFrame(idleJson()));
                 return;
             }
+            // Between games (see wantNext): what this player wants, their
+            // answer to the other's, their deck for the new one, or goodbye.
+            String seated = channelSeat.get(ctx.channel());
+            if (seated != null && pair.containsKey(seated)) {
+                switch (t) {
+                    case "next":
+                        wantNext(seated, in.has("what") ? in.get("what").getAsString() : "");
+                        return;
+                    case "nextAnswer":
+                        answerNext(seated, in.has("yes") && in.get("yes").getAsBoolean());
+                        return;
+                    case "nextOff":
+                        dropNext(seated);
+                        return;
+                    case "ready":
+                        ready(seated, in);
+                        return;
+                    case "leave":
+                        System.out.println("versus: " + seated + " left the table");
+                        Saves.keepNext(); // a game cut short can be resumed
+                        tellLeft(ctx.channel());
+                        endEverything();
+                        versusOver = true;
+                        gui = new BridgeGui(BridgeServer.this::send);
+                        ctx.channel().writeAndFlush(new TextWebSocketFrame(idleJson()));
+                        return;
+                    default:
+                        break;
+                }
+            }
             // "Resume the last game" (after a crash, a reboot, a lost network).
             if ("resume".equals(t)) {
                 resume(ctx.channel());
@@ -898,12 +1231,19 @@ public final class BridgeServer {
             // The host starting a game against a second player on their own
             // screen: wait for them.
             if ("start".equals(t) && in.has("versus") && in.get("versus").getAsBoolean()) {
+                tellLeft(ctx.channel());
                 hostVersus(ctx.channel(), in);
                 return;
             }
+            // Against the table: dealt to the screen that asked, which after a
+            // game for two is not necessarily the one last spoken to.
+            if ("start".equals(t)) {
+                tellLeft(ctx.channel());
+                client = ctx.channel();
+            }
             // A versus player's screen speaks for its own gui only.
             String seatOf = channelSeat.get(ctx.channel());
-            BridgeGui g = seatOf != null ? seatGuis.get(seatOf) : gui;
+            BridgeGui g = seatOf != null && seatGuis.containsKey(seatOf) ? seatGuis.get(seatOf) : gui;
             if (g == null) {
                 return;
             }
@@ -1063,24 +1403,30 @@ public final class BridgeServer {
                     g.sendJson(o);
                     break;
                 }
-                // "Take that back": to the moment picked ("to"), or the one
-                // just before now. Two players: the other one is asked first.
+                // "Take that back": to the moment picked ("to"), or to before
+                // this seat's own last action. Two players: the other one is asked first.
                 case "rewind": {
                     forge.game.Game game = BridgeMain.currentGame;
                     if (game == null) {
                         break;
                     }
-                    int to = in.has("to") ? in.get("to").getAsInt() : Rewind.previous(game);
+                    String actor = seatOfGui(g) == null ? BridgeMain.SEAT : seatOfGui(g);
+                    int to = in.has("to") ? in.get("to").getAsInt() : Rewind.lastActionOf(game, actor);
                     if (to < 0) {
                         g.tell(java.util.List.of("Nothing to take back yet."));
                         break;
                     }
                     String mySeat = seatOfGui(g);
-                    if (!seatGuis.isEmpty() && mySeat != null) {
-                        askRewind(game, mySeat, to);
+                    if (!seatGuis.isEmpty() && mySeat != null && !in.has("to") && Rewind.onlyOurs(to, mySeat)) {
+                        goBack(game, to, mySeat + " went back to " + Rewind.actionLabel(to, mySeat) + ".",
+                                new java.util.ArrayList<>(seatGuis.values()));
                         break;
                     }
-                    goBack(game, to, "Back to " + Rewind.labelOf(to) + ".", java.util.List.of(g));
+                    if (!seatGuis.isEmpty() && mySeat != null) {
+                        askRewind(game, mySeat, to, in.has("to") ? Rewind.labelOf(to) : Rewind.actionLabel(to, mySeat));
+                        break;
+                    }
+                    goBack(game, to, "Back to " + (in.has("to") ? Rewind.labelOf(to) : Rewind.actionLabel(to, actor)) + ".", java.util.List.of(g));
                     break;
                 }
                 case "rewindAnswer": {
@@ -1250,6 +1596,7 @@ public final class BridgeServer {
         public void channelInactive(final ChannelHandlerContext ctx) {
             if (seatChannels.containsValue(ctx.channel())) {
                 lastSeatSeen = System.currentTimeMillis();
+                presence(channelSeat.get(ctx.channel()), false);
             }
             channelSeat.remove(ctx.channel());
             String phoneOf = handSeat.remove(ctx.channel());

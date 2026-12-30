@@ -224,10 +224,15 @@ public final class BridgeMain {
                         }
                         Rewind.waitingSeat = p.getName();
                         Rewind.inPriority = true;
+                        BridgeGui asked = getGui() instanceof BridgeGui own ? own : current;
+                        int before = asked == null ? 0 : asked.prompts;
                         try {
                             java.util.List<forge.game.spellability.SpellAbility> r = super.chooseSpellAbilityToPlay();
                             if (Rewind.isPending()) {
                                 throw new Rewind.Signal();
+                            }
+                            if (asked != null && asked.prompts != before && !isOffTable(p.getName())) {
+                                Rewind.chose(game, p.getName(), r);
                             }
                             return r;
                         } finally {
@@ -247,7 +252,12 @@ public final class BridgeMain {
                         if (isOffTable(p.getName())) {
                             return;
                         }
-                        super.declareAttackers(attackingPlayer, combat);
+                        Rewind.declaring = p.getName();
+                        try {
+                            super.declareAttackers(attackingPlayer, combat);
+                        } finally {
+                            Rewind.declaring = null;
+                        }
                     }
 
                     @Override
@@ -255,7 +265,12 @@ public final class BridgeMain {
                         if (isOffTable(p.getName())) {
                             return;
                         }
-                        super.declareBlockers(defender, combat);
+                        Rewind.declaring = p.getName();
+                        try {
+                            super.declareBlockers(defender, combat);
+                        } finally {
+                            Rewind.declaring = null;
+                        }
                     }
 
                     @Override
@@ -378,6 +393,10 @@ public final class BridgeMain {
         loadCards(res);
         SoundFiles.init(res);
         AppFiles.init();
+        // One history, ours (Rewind): Forge's own undo asks nobody in a game for
+        // two, and once we have gone back it offers steps of a game that is gone.
+        forge.model.FModel.getPreferences().setPref(forge.localinstance.properties.ForgePreferences.FPref.UI_UNDO_MODE,
+                forge.localinstance.properties.ForgeConstants.UNDO_MODE_OFF);
         // The opponent's cards are cardboard: an ability with nothing legal to
         // target on the table may still be pointed at one of theirs.
         // Reflective, so a bridge running on an engine built before this switch
