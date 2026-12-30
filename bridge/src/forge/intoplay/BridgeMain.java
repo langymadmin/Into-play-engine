@@ -183,6 +183,15 @@ public final class BridgeMain {
                         return pile;
                     }
 
+                    // Tapped, and with a color chosen: whichever comes first, the card
+                    // is on the table the same way. Not a question for a player.
+                    @Override
+                    public forge.game.replacement.ReplacementEffect chooseSingleReplacementEffect(
+                            final java.util.List<forge.game.replacement.ReplacementEffect> possible) {
+                        return possible.stream().allMatch(BridgeMain::orderIsNothing) ? possible.get(0)
+                                : super.chooseSingleReplacementEffect(possible);
+                    }
+
                     @Override
                     public boolean chooseCardsPile(final forge.game.spellability.SpellAbility sa,
                                                    final forge.game.card.CardCollectionView pile1,
@@ -1080,5 +1089,25 @@ public final class BridgeMain {
                     p.getZone(ZoneType.Library).size(),
                     p.getZone(ZoneType.Battlefield).size());
         }
+    }
+
+    /**
+     * Something done to a card as it enters that nothing else done then can look
+     * at or change: tapping it, or noting a color, a type or a name. Not counters
+     * (how many may hang on what was chosen), nor entering as a copy.
+     */
+    private static boolean orderIsNothing(final forge.game.replacement.ReplacementEffect re) {
+        if (re.getMode() != forge.game.replacement.ReplacementType.Moved) {
+            return false;
+        }
+        forge.game.spellability.SpellAbility sa = re.ensureAbility();
+        for (; sa != null; sa = sa.getSubAbility()) {
+            forge.game.ability.ApiType api = sa.getApi();
+            if (api != forge.game.ability.ApiType.Tap && api != forge.game.ability.ApiType.ChooseColor
+                    && api != forge.game.ability.ApiType.ChooseType && api != forge.game.ability.ApiType.NameCard) {
+                return false;
+            }
+        }
+        return re.ensureAbility() != null;
     }
 }

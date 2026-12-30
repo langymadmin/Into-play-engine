@@ -1,0 +1,12 @@
+# For bridge/undo.mjs: things that leave a trace on the turn, a card or a player.
+humanlife=20
+humanhand=Concentrate;Giant Growth;Battlegrowth;Shock;Time Warp;Night's Whisper;Grapeshot
+humanbattlefield=Island;Island;Island;Island;Island;Forest;Forest;Forest;Mountain;Mountain;Mountain;Swamp;Swamp;Grizzly Bears;Hill Giant;Nissa, Voice of Zendikar|Counters:LOYALTY=3
+humangraveyard=Sneaky Snacker
+humanlibrary=Plains;Plains;Plains;Plains;Plains;Plains;Plains;Plains;Plains;Plains;Plains;Plains;Plains;Plains;Plains;Plains
+ailife=20
+ailibrary=Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

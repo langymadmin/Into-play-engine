@@ -65,6 +65,8 @@ final class Rewind {
         String libraries;
         /** Who put the top of the stack there, or null when it is empty. */
         String topOf;
+        /** What had been counted by then, which Forge's copy leaves out. */
+        Tally tally;
         /** What each seat chose here, when it was really asked: a card's name, or "" for passing. */
         final java.util.Map<String, String> chose = new java.util.HashMap<>();
 
@@ -173,6 +175,7 @@ final class Rewind {
             }
             Entry e = new Entry(snap, key, ids, pr == null ? null : pr.getName(), ph.getTurn(), step,
                     ph.getPlayerTurn() == null ? null : ph.getPlayerTurn().getName(), after);
+            e.tally = new Tally(game);
             StringBuilder lib = new StringBuilder();
             for (Player p : game.getPlayers()) {
                 p.getCardsIn(ZoneType.Library).forEach(c -> lib.append(c.getId()).append(','));
@@ -411,6 +414,7 @@ final class Rewind {
                     game.getStack().remove(si);
                 }
             }
+            target.tally.putBack(game);
             forge.game.phase.PhaseHandler ph = game.getPhaseHandler();
             fixCombat(ph);
             Player who = null;

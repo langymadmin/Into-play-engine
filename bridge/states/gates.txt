@@ -1,0 +1,12 @@
+# A land with two things to do as it enters (no question of order), a card that turns up four, and a board with two full rows.
+humanlife=18
+humanhand=Citadel Gate;Malevolent Rumble;Lightning Bolt;Thraben Charm
+humanbattlefield=Basilisk Gate|Tapped;Cliffgate|Tapped;Forest;Forest;Mountain;Outlaw Medic;Sneaky Snacker;Grizzly Bears
+humanlibrary=Basilisk Gate;Cliffgate;Lightning Bolt;Sacred Cat;Forest;Shock;Plains;Forest;Mountain;Forest;Forest;Forest
+ailife=20
+aibattlefield=Mountain;Mountain;Sneaky Snacker
+ailibrary=Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp;Swamp
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

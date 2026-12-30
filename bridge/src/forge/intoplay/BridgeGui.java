@@ -178,7 +178,7 @@ public class BridgeGui extends AbstractGuiGame {
         String t = o.has("t") ? o.get("t").getAsString() : "";
         if ("phase".equals(t) || "turn".equals(t)) {
             latest.put(t, s);
-        } else if ("targeting".equals(t)) {
+        } else if ("targeting".equals(t) || "playable".equals(t)) {
             latest.put(t, s);
         } else if ("targetingDone".equals(t)) {
             latest.remove("targeting");
@@ -214,6 +214,11 @@ public class BridgeGui extends AbstractGuiGame {
         }
         latest.forEach((k, v) -> { if (k.startsWith("buttons:")) out.add(v); });
         latest.forEach((k, v) -> { if (k.startsWith("prompt:")) out.add(v); });
+        // What can be played: only told when it changes, which it may not do
+        // again before the player who reloaded wants to play something.
+        if (latest.containsKey("playable")) {
+            out.add(latest.get("playable"));
+        }
         if (latest.containsKey("targeting")) {
             out.add(latest.get("targeting"));
         }
@@ -751,6 +756,15 @@ public class BridgeGui extends AbstractGuiGame {
         if (c.getZone() == forge.game.zone.ZoneType.Battlefield) {
             j.addProperty("attacking", c.isAttacking());
             j.addProperty("blocking", c.isBlocking());
+            // Whom it blocks, for the arrows.
+            forge.game.Game g = table.game;
+            forge.game.combat.Combat fight = g == null || !c.isBlocking() ? null : g.getPhaseHandler().getCombat();
+            forge.game.card.Card blocker = fight == null ? null : g.findById(c.getId());
+            if (blocker != null) {
+                JsonArray whom = new JsonArray();
+                fight.getAttackersBlockedBy(blocker).forEach(a -> whom.add(a.getId()));
+                j.add("blocks", whom);
+            }
             // isSick() is the one that matters to a player: it already accounts
             // for being a creature, being on the battlefield, and haste.
             // hasSickness() alone is true for cards that could never attack.

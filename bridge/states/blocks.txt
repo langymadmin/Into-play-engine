@@ -1,0 +1,13 @@
+# Two of theirs come at us, and what could stand in front of them. The human seat attacks.
+humanlife=20
+humanhand=Shock;Forest
+humanbattlefield=Mountain;Mountain;Forest;Hill Giant;Grizzly Bears;Craw Wurm
+humanlibrary=Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest
+ailife=20
+aihand=Shock;Giant Growth
+aibattlefield=Mountain;Mountain;Forest;Forest;Hill Giant;Serra Angel;Craw Wurm
+ailibrary=Forest;Forest;Forest;Forest;Forest;Forest;Forest;Forest
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
