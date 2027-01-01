@@ -1,0 +1,18 @@
+# Two partners in your command zone, one you can pay for and one you cannot, and a graveyard
+# to open. Start with -Dintoplay.versusState.
+# No blank lines: GameState's splitLine reads charAt(0) without a length check.
+humanlife=40
+humanhand=Plains
+humanbattlefield=Plains;Plains;Grizzly Bears
+humanlibrary=Plains;Plains;Plains;Plains
+humangraveyard=Shock;Opt
+ailife=40
+aihand=Brainstorm;Island;Lightning Bolt
+aibattlefield=Plains;Island;Mountain;Grizzly Bears
+ailibrary=Island;Mountain;Plains;Shock;Island
+aigraveyard=Rancor;Mountain;Shock;Craw Wurm;Opt
+aicommand=Yoshimaru, Ever Faithful|IsCommander;Kraum, Ludevic's Opus|IsCommander
+turn=4
+activeplayer=ai
+activephase=MAIN1
+removesummoningsickness=true
