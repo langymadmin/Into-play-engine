@@ -1,0 +1,16 @@
+# The panels that ask, one after the other: surveil (Consider), two to discard (Careful Study),
+# a trampler against two blockers in a game for two, an amount to divide (Forked Lightning)
+# and what blocked (attack against paper cards).
+# No blank lines: GameState's splitLine reads charAt(0) without a length check.
+humanlife=20
+humanhand=Consider;Careful Study;Forked Lightning;Reanimate;Island;Shock
+humanbattlefield=Island;Island;Island;Mountain;Mountain;Mountain;Mountain;Mountain;Swamp;Swamp;Craw Wurm;Grizzly Bears;Hill Giant
+humanlibrary=Forest;Opt;Lightning Bolt;Serra Angel;Island;Plains;Giant Growth
+humangraveyard=Serra Angel;Shivan Dragon;Llanowar Elves
+ailife=20
+aibattlefield=
+ailibrary=Swamp;Swamp;Swamp;Swamp
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
