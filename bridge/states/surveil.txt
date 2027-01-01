@@ -1,0 +1,12 @@
+# Surveil 1 and 2, in a game against paper cards or for two.
+# No blank lines: GameState's splitLine reads charAt(0) without a length check.
+humanlife=20
+humanhand=Consider;Notion Rain;Consider;Opt
+humanbattlefield=Island;Island;Island;Island;Swamp;Swamp;Swamp;Swamp
+humanlibrary=Grizzly Bears;Lightning Bolt;Forest;Hill Giant;Shock;Serra Angel;Giant Growth;Plains
+ailife=20
+ailibrary=Swamp;Swamp;Swamp;Swamp
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
