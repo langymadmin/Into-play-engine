@@ -94,7 +94,7 @@ def pack():
                 z.write(p, "forge-gui/res/" + rel)
         for p, rel in files(APP):
             # Nobody's address goes to other people's devices.
-            z.writestr("app/" + rel, re.sub(rb"[\w.+-]+@gmail\.com", b"", p.read_bytes()) if rel.endswith(".js") else p.read_bytes())
+            z.writestr("app/" + rel, re.sub(rb"(?<![\w.+-])[\w.+-]+@gmail\.com", b"", p.read_bytes()) if rel.endswith(".js") else p.read_bytes())
 
 
 def assemble(dex):
