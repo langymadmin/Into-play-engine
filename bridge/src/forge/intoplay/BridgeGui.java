@@ -974,6 +974,12 @@ public class BridgeGui extends AbstractGuiGame {
         send(o);
     }
 
+    private static final java.util.concurrent.ScheduledExecutorService LATER = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "a moment later");
+        t.setDaemon(true);
+        return t;
+    });
+
     /**
      * A button was pressed. Between two players Forge may have nothing more to ask
      * us then, and says so to nobody: a payment one said no to would stay on the
@@ -981,7 +987,7 @@ public class BridgeGui extends AbstractGuiGame {
      */
     void pressed() {
         if (versus) {
-            java.util.concurrent.CompletableFuture.delayedExecutor(450, java.util.concurrent.TimeUnit.MILLISECONDS).execute(this::nothingToDecide);
+            LATER.schedule(this::nothingToDecide, 450, java.util.concurrent.TimeUnit.MILLISECONDS);
         }
     }
 
