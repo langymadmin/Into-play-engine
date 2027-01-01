@@ -305,10 +305,15 @@ public final class MainActivity extends Activity {
         }
         t.append("\nOver the internet: ").append(online.isEmpty() ? "not asked" : online).append(", ").append(guests).append(" connected now");
         t.append("\n\n").append(FORGE);
-        t.append("\n\nEach minute:\n").append(String.join("\n", MINUTES));
+        // Sharing cuts a long text off at its end: the numbers, of which fewer say as much, go last.
         t.append("\n\nLast lines:\n");
         synchronized (LOG) {
-            LOG.stream().skip(Math.max(0, LOG.size() - 150)).forEach(l -> t.append(l).append('\n'));
+            LOG.stream().skip(Math.max(0, LOG.size() - 60)).forEach(l -> t.append(l.length() > 160 ? l.substring(0, 160) : l).append('\n'));
+        }
+        int every = MINUTES.size() > 20 ? 5 : 1;
+        t.append("\n").append(every > 1 ? "Every five minutes:\n" : "Each minute:\n");
+        for (int i = 0; i < MINUTES.size(); i += every) {
+            t.append(MINUTES.get(i)).append('\n');
         }
         return t.toString();
     }
@@ -383,6 +388,10 @@ public final class MainActivity extends Activity {
             android.util.Log.i("IntoPlay", l);
             if (l.startsWith("=== versus over") || l.startsWith("=== game over")) {
                 games++;
+            }
+            // The same at every start, and it pushed out what the report is for.
+            if (l.contains("was not assigned to any set") || l.startsWith("Upcoming set") || l.startsWith("Read cards") || l.startsWith("Language ")) {
+                return;
             }
             synchronized (LOG) {
                 LOG.add(l.length() > 300 ? l.substring(0, 300) : l);

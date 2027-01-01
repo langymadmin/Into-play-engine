@@ -1,0 +1,18 @@
+# Two devices: what the other side looks like with things attached (a land enchanted, a
+# creature equipped, and one of theirs on your land), a search, two triggers at once (Fury,
+# evoked) and a mill with a choice (Terra). Start with -Dintoplay.versusState.
+# No blank lines: GameState's splitLine reads charAt(0) without a length check.
+humanlife=20
+humanhand=Plains;Plains
+humanbattlefield=Forest|Id:11;Wild Growth|AttachedTo:11;Plains;Plains|Tapped;Yoshimaru, Ever Faithful|Id:12;Shadowspear|AttachedTo:12;Bonesplitter;Contaminated Ground|AttachedTo:21
+humanlibrary=Plains;Plains;Plains;Plains;Plains
+humangraveyard=
+ailife=20
+aihand=Fury;Lightning Bolt;Terra, Magical Adept;Demonic Tutor;Swamp
+aibattlefield=Bayou|Id:21;Mountain;Mountain;Mountain;Swamp;Swamp;Forest;Taiga;Grizzly Bears
+ailibrary=Rancor;Mountain;Wild Growth;Shock;Forest;Craw Wurm;Mountain;Mountain;Forest;Swamp;Swamp;Animate Dead
+aigraveyard=
+turn=4
+activeplayer=ai
+activephase=MAIN1
+removesummoningsickness=true

@@ -1665,6 +1665,11 @@ public class BridgeGui extends AbstractGuiGame {
                     j.addProperty("types", String.valueOf(cv.getCurrentState().getType()));
                 }
             }
+            // An ability: whose, to be seen beside its words.
+            if (choices.get(i) instanceof SpellAbilityView sv && sv.getHostCard() != null) {
+                j.addProperty("host", sv.getHostCard().getName());
+                j.addProperty("hostId", sv.getHostCard().getId());
+            }
             opts.add(j);
         }
         return opts;

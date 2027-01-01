@@ -534,6 +534,42 @@ final class Table {
     private volatile boolean openTable;
     private volatile long waitingSince;
 
+    /** What opens this table and its two seats: kept with the game (Saves.keysIn). */
+    JsonObject keys() {
+        JsonObject o = new JsonObject(), seats = new JsonObject();
+        o.addProperty("room", room);
+        o.addProperty("code", code);
+        seatCodes.forEach(seats::addProperty);
+        o.add("seats", seats);
+        return o;
+    }
+
+    void takeBack(final JsonObject keys) {
+        if (keys != null && keys.has("seats")) {
+            keys.getAsJsonObject("seats").entrySet().forEach(e -> seatCodes.put(e.getKey(), e.getValue().getAsString()));
+        }
+    }
+
+    /**
+     * The other player of a game that was cut short, here before it goes on: by
+     * the key to their seat. They wait, and sit down as soon as it is taken up.
+     */
+    private volatile Channel returning;
+
+    /** Whether this screen is that player. */
+    private boolean comesBack(final String uri) {
+        String seat = seatOfCode(BridgeServer.query(uri).get("code"));
+        JsonObject s = seat == null || !seatGuis.isEmpty() || regroup != null ? null : saves.setup();
+        return s != null && s.has("nameB") && seat.equals(s.get("nameB").getAsString());
+    }
+
+    private String waitHostJson() {
+        JsonObject s = saves.setup(), o = new JsonObject();
+        o.addProperty("t", "waitHost");
+        o.addProperty("who", s != null && s.has("nameA") ? s.get("nameA").getAsString() : "");
+        return o.toString();
+    }
+
     private String roomJson() {
         return roomJson(null);
     }
@@ -826,7 +862,10 @@ final class Table {
     /** The first player: their deck and name, waiting for the second. */
     private void hostVersus(final Channel ch, final JsonObject setup) {
         endEverything();
-        seatCodes.clear();
+        // Taken up again: each keeps the key they had.
+        if (!setup.has("resume")) {
+            seatCodes.clear();
+        }
         openTable = setup.has("open") && setup.get("open").getAsBoolean() && !setup.has("resume");
         waitingSince = System.currentTimeMillis();
         versusHost = setup;
@@ -840,6 +879,15 @@ final class Table {
         // the lobby too.
         for (Channel j : joined) {
             j.writeAndFlush(new TextWebSocketFrame(lobbyJson(false)));
+        }
+        Channel back = returning;
+        returning = null;
+        if (back != null && back.isActive()) {
+            if (setup.has("resume")) {
+                joinVersus(back, new JsonObject());
+            } else {
+                back.writeAndFlush(new TextWebSocketFrame(lobbyJson(false)));
+            }
         }
     }
 
@@ -1119,6 +1167,21 @@ final class Table {
                 if (regroup != null) {
                     ctx.channel().writeAndFlush(new TextWebSocketFrame(codeIn(uri) ? fullJson(true)
                             : "{\"t\":\"denied\",\"why\":\"code\",\"game\":true}"));
+                    super.userEventTriggered(ctx, evt);
+                    return;
+                }
+                // The other player of a game that was cut short, back before or
+                // after the one whose table it is took it up again.
+                if (comesBack(uri)) {
+                    visitor = true; // until they are seated
+                    if (versusHost != null && versusHost.has("resume")) {
+                        joinVersus(ctx.channel(), new JsonObject());
+                    } else if (versusHost != null) {
+                        ctx.channel().writeAndFlush(new TextWebSocketFrame(lobbyJson(false)));
+                    } else {
+                        returning = ctx.channel();
+                        ctx.channel().writeAndFlush(new TextWebSocketFrame(waitHostJson()));
+                    }
                     super.userEventTriggered(ctx, evt);
                     return;
                 }

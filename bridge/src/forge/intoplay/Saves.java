@@ -55,14 +55,35 @@ final class Saves {
 
     /** A two-player game begins: each player's name and start message. */
     synchronized void beginVersus(final Game game, final String nameA, final JsonObject a,
-                                         final String nameB, final JsonObject b, final String first) {
+                                         final String nameB, final JsonObject b, final String first, final JsonObject keys) {
         JsonObject o = new JsonObject();
+        o.add("keys", keys);
         o.addProperty("versus", true);
         o.addProperty("nameA", nameA);
         o.addProperty("nameB", nameB);
         o.add("a", strip(a));
         o.add("b", strip(b));
         write(game, o);
+    }
+
+    /**
+     * The number, the code and each player's own key of the table this folder's
+     * game for two was played at, or null. An engine that starts again (the app
+     * was closed) opens the same table, so the other player's screen, which goes
+     * on asking for it, finds it.
+     */
+    static JsonObject keysIn(final Path dir) {
+        try {
+            if (Files.exists(dir.resolve(STATE_FILE)) && Files.exists(dir.resolve(SETUP_FILE))) {
+                JsonObject s = JsonParser.parseString(Files.readString(dir.resolve(SETUP_FILE), StandardCharsets.UTF_8)).getAsJsonObject();
+                if (s.has("keys") && s.get("keys").isJsonObject()) {
+                    return s.getAsJsonObject("keys");
+                }
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            System.out.println("save: " + e);
+        }
+        return null;
     }
 
     private static JsonObject strip(final JsonObject setup) {

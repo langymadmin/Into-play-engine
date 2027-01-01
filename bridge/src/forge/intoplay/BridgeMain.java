@@ -302,6 +302,19 @@ public final class BridgeMain {
      * Forge files those under the front face, so that is tried second.
      * Anything still not found is reported rather than dropped in silence.
      */
+    /** A card by its printed name: "Front // Back", or as tournament lists have it, "Life / Death". */
+    private static PaperCard printed(final CardDb db, final String card) {
+        PaperCard pc = db.getCard(card);
+        if (pc == null && card.contains("/")) {
+            String[] parts = card.split("\\s*/+\\s*");
+            pc = db.getCard(String.join(" // ", parts));
+            if (pc == null && parts.length > 0) {
+                pc = db.getCard(parts[0]);
+            }
+        }
+        return pc;
+    }
+
     static Deck deckFrom(final com.google.gson.JsonObject setup, final BridgeGui gui) {
         CardDb db = StaticData.instance().getCommonCards();
         String name = setup.has("deckName") ? setup.get("deckName").getAsString() : SEAT;
@@ -312,10 +325,7 @@ public final class BridgeMain {
             com.google.gson.JsonObject entry = e.getAsJsonObject();
             String card = entry.get("name").getAsString().trim();
             int n = entry.has("count") ? entry.get("count").getAsInt() : 1;
-            PaperCard pc = db.getCard(card);
-            if (pc == null && card.contains("//")) {
-                pc = db.getCard(card.substring(0, card.indexOf("//")).trim());
-            }
+            PaperCard pc = printed(db, card);
             if (pc == null) {
                 missing.add(card);
                 continue;
@@ -328,10 +338,7 @@ public final class BridgeMain {
         if (setup.has("commanders") && setup.get("commanders").isJsonArray()) {
             for (com.google.gson.JsonElement e : setup.getAsJsonArray("commanders")) {
                 String card = e.getAsString().trim();
-                PaperCard pc = db.getCard(card);
-                if (pc == null && card.contains("//")) {
-                    pc = db.getCard(card.substring(0, card.indexOf("//")).trim());
-                }
+                PaperCard pc = printed(db, card);
                 if (pc == null) {
                     missing.add(card);
                     continue;
@@ -878,7 +885,7 @@ public final class BridgeMain {
         System.out.println("=== starting versus: " + a.name + " vs " + b.name + " ===");
         final boolean resume = a.setup.has("resume") && a.setup.get("resume").getAsBoolean();
         t.saves.resuming = resume;
-        t.saves.beginVersus(game, a.name, a.setup, b.name, b.setup, first);
+        t.saves.beginVersus(game, a.name, a.setup, b.name, b.setup, first, t.keys());
         if (resume) {
             playOn(t, game, () -> match.startGame(game, () -> {
                 applyState(game, t.saves.state.toString());

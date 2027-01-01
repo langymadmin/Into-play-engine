@@ -215,7 +215,8 @@ public final class BridgeServer {
                 return t;
             }
             miss(room);
-            return q.containsKey("open") ? "gone" : "code";
+            // One who had a seat there: it may be opened again in a moment.
+            return q.containsKey("open") || t == null && q.containsKey("seat") ? "gone" : "code";
         }
         // Where it was before, if it still has the key to it: its own table, a
         // phone's hand, or a seat that is being kept for it. Somebody else's
@@ -267,7 +268,16 @@ public final class BridgeServer {
         do {
             code = String.format("%04d", RNG.nextInt(10000));
         } while (used(code));
+        // A game for two that was cut short: the table it was played at, for both to find again.
+        JsonObject keys = device.isEmpty() ? null : Saves.keysIn(folder);
+        if (keys != null && at(keys.get("room").getAsString()) == null && !used(keys.get("code").getAsString())) {
+            room = keys.get("room").getAsString();
+            code = keys.get("code").getAsString();
+        } else {
+            keys = null;
+        }
         Table t = new Table(device, room, code, folder, work, startOnConnect, run);
+        t.takeBack(keys);
         tables.add(t);
         if (!device.isEmpty()) {
             System.out.println("table " + room + ": opened, " + tables.size() + " in all");
