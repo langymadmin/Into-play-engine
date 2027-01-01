@@ -41,7 +41,7 @@ import java.util.List;
 final class Rewind {
 
     /** At most, each a full copy of the game; how many there is room for is the engine's to say. */
-    static final int KEEP = 40;
+    static final int KEEP = Integer.getInteger("intoplay.rewinds", 40);
 
     /** Each moment's own number. Never a position: the list is trimmed from the
      *  front while a player is still deciding, and a position would by then

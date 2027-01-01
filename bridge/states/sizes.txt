@@ -1,0 +1,15 @@
+# Every way a creature's size differs from what its card prints, on both sides:
+# counters, Equipment, both, a */*, and named counters beside them.
+humanlife=20
+humanhand=Shock;Giant Growth
+humanbattlefield=Forest;Forest;Mutavault;Grizzly Bears|Id:1;Bonesplitter|AttachedTo:1;Hill Giant|Counters:P1P1=3;Tarmogoyf;Serra Angel|Id:2|Counters:P1P1=1,STUN=2;Loxodon Warhammer|AttachedTo:2;Craw Wurm
+humangraveyard=Lightning Bolt;Forest;Grizzly Bears
+humanlibrary=Forest;Forest;Forest;Forest;Forest;Forest
+ailife=20
+aihand=Shock
+aibattlefield=Mountain;Mountain;Hill Giant|Counters:M1M1=1;Tarmogoyf;Grizzly Bears|Id:3|Counters:P1P1=2,STUN=1;Bonesplitter|AttachedTo:3
+ailibrary=Mountain;Mountain;Mountain;Mountain;Mountain;Mountain
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

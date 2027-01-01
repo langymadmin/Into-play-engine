@@ -176,6 +176,9 @@ public class BridgeGui extends AbstractGuiGame {
         // What a screen joining mid-game needs to catch up: where the game is
         // and what it is waiting for, per seat. The board it asks for itself.
         String t = o.has("t") ? o.get("t").getAsString() : "";
+        if (o.has("id") && !"event".equals(t) || "buttons".equals(t)) {
+            table.pace.answered();
+        }
         if ("phase".equals(t) || "turn".equals(t)) {
             latest.put(t, s);
         } else if ("targeting".equals(t) || "playable".equals(t)) {
@@ -749,6 +752,15 @@ public class BridgeGui extends AbstractGuiGame {
                 if (real != null && real.getCurrentState() != null) {
                     j.addProperty("basePower", real.getCurrentState().getBasePower());
                     j.addProperty("baseToughness", real.getCurrentState().getBaseToughness());
+                    // Its size before counters, Equipment and pumps. "unprinted": the card
+                    // itself does not say that (a */*, an animated land, face down).
+                    j.addProperty("setPower", real.getCurrentPower());
+                    j.addProperty("setToughness", real.getCurrentToughness());
+                    if (c.isFaceDown() || real.getCurrentPower() != real.getCurrentState().getBasePower()
+                            || real.getCurrentToughness() != real.getCurrentState().getBaseToughness()
+                            || !(real.getBasePowerString() + real.getBaseToughnessString()).matches("[0-9-]+")) {
+                        j.addProperty("unprinted", true);
+                    }
                 }
             }
         }

@@ -46,6 +46,7 @@ final class Table {
     final Rewind rewind;
     /** The newest messages to and from its screens, for a report. */
     final Reports.Wire wire = new Reports.Wire();
+    final Pace pace = new Pace();
     /** The game being played, for declarations that arrive over the socket. */
     volatile forge.game.Game game;
     /**
@@ -1229,6 +1230,9 @@ final class Table {
                 return;
             }
             final String t = in.has("t") ? in.get("t").getAsString() : "";
+            if ("ok".equals(t) || "cancel".equals(t) || "card".equals(t) || "choose".equals(t)) {
+                pace.pressed();
+            }
             // The screen's heartbeat, so the tunnel keeps the socket open.
             // It says when it was sent, and gets that back: the screen's own
             // measure of how far away the engine is.

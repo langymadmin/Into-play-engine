@@ -20,7 +20,11 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
 Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like "*into-play.yml*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 
-$c = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-if (-not $c) { Say "Into Play was not running."; exit 0 }
-$c | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+$ids = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess })
+# One that no longer answers keeps the engine's files open all the same.
+$ids += @(Get-CimInstance Win32_Process -Filter "Name='java.exe' or Name='javaw.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -match "forge\.intoplay\.BridgeMain\s.*\s$Port\s*$" } | ForEach-Object { $_.ProcessId })
+$ids = @($ids | Sort-Object -Unique)
+if (-not $ids) { Say "Into Play was not running."; exit 0 }
+$ids | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
 Say "Into Play stopped. A game in progress was saved - the next start offers to resume it."

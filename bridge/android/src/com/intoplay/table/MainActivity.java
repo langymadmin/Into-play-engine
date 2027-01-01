@@ -55,6 +55,13 @@ public final class MainActivity extends Activity {
     private static volatile String stage = "Starting";
     private static volatile long unpackMs, readyMs, peakMb, freeBeforeMb, lowestFreeMb = Long.MAX_VALUE;
     private static volatile int trims;
+    private static volatile int games;
+    private static volatile String others = "";
+    private static long startedAt;
+    private static int batteryStart = -1, batteryNow, hottest, heatMost, away, heapMost;
+    /** One line a minute: minutes, memory, engine, free, battery, heat. */
+    private static final java.util.ArrayList<String> MINUTES = new java.util.ArrayList<>();
+    private int shownGames;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView line;
@@ -96,6 +103,7 @@ public final class MainActivity extends Activity {
         });
         if (!started) {
             started = true;
+            startedAt = SystemClock.elapsedRealtime();
             freeBeforeMb = freeMb();
             final File home = new File(getFilesDir(), "home");
             final File tmp = getCacheDir();
@@ -116,6 +124,8 @@ public final class MainActivity extends Activity {
             stage = "Loading the cards";
             System.setProperty("java.io.tmpdir", tmp.getAbsolutePath());
             System.setProperty("user.home", home.getAbsolutePath());
+            // Fewer moments to take back to: each is a copy of the game.
+            System.setProperty("intoplay.rewinds", "20");
             System.setProperty("intoplay.home", home.getAbsolutePath());
             System.setProperty("intoplay.app", new File(home, "app").getAbsolutePath());
             long t1 = SystemClock.elapsedRealtime();
@@ -172,6 +182,7 @@ public final class MainActivity extends Activity {
         long now = mineMb(), free = freeMb();
         peakMb = Math.max(peakMb, now);
         lowestFreeMb = Math.min(lowestFreeMb, free);
+        sample(now, free);
         if (!failed.isEmpty()) {
             line.setText("The engine stopped: " + failed + "\n\nTap for the details");
         } else if (readyMs == 0) {
@@ -186,12 +197,49 @@ public final class MainActivity extends Activity {
                 web.setVisibility(View.VISIBLE);
                 web.loadUrl("http://localhost:" + PORT + "/?ui=3");
             }
-            line.setText("Ready in " + secs(readyMs) + "  ·  memory in use: " + now + " MB  ·  tap for the numbers");
+            if (others.isEmpty()) {
+                others = forge.intoplay.AppReport.address(PORT);
+            }
+            boolean over = games > shownGames;
+            line.setTextSize(over ? 17 : 11);
+            line.setText(over ? "Game over  ·  tap here to send the report"
+                    : (others.isEmpty() ? "No Wi-Fi: nobody else can join" : "On the same Wi-Fi, open " + others) + "  ·  tap for the report");
         }
         ui.postDelayed(this::tick, readyMs == 0 ? 500 : 3000);
     }
 
+    private void sample(final long now, final long free) {
+        Intent b = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (b != null) {
+            batteryNow = b.getIntExtra("level", 0) * 100 / Math.max(1, b.getIntExtra("scale", 100));
+            hottest = Math.max(hottest, b.getIntExtra("temperature", 0));
+            if (batteryStart < 0) {
+                batteryStart = batteryNow;
+            }
+        }
+        int heat = getSystemService(android.os.PowerManager.class).getCurrentThermalStatus();
+        heatMost = Math.max(heatMost, heat);
+        Runtime r = Runtime.getRuntime();
+        int heap = (int) ((r.totalMemory() - r.freeMemory()) >> 20);
+        heapMost = Math.max(heapMost, heap);
+        long minute = (SystemClock.elapsedRealtime() - startedAt) / 60000;
+        if (MINUTES.size() <= minute && MINUTES.size() < 600) {
+            MINUTES.add(minute + " min: app " + now + ", engine " + heap + ", free " + free + " MB, battery " + batteryNow + "%, heat " + heat);
+        }
+    }
+
     private void report() {
+        shownGames = games;
+        final String all = text();
+        new AlertDialog.Builder(this).setTitle("Into Play test").setMessage(all.length() > 6000 ? all.substring(0, 6000) + "…" : all)
+                .setPositiveButton("Send", (d, w) -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_SUBJECT, "Into Play report").putExtra(Intent.EXTRA_TEXT, all), "Send the report")))
+                .setNeutralButton("Copy", (d, w) -> getSystemService(android.content.ClipboardManager.class)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Into Play report", all)))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private String text() {
         Runtime r = Runtime.getRuntime();
         StringBuilder t = new StringBuilder();
         t.append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append(", Android ").append(Build.VERSION.RELEASE)
@@ -200,15 +248,22 @@ public final class MainActivity extends Activity {
                 .append("\nThis app now / most: ").append(mineMb()).append(" / ").append(peakMb).append(" MB (the screen's own part not counted)")
                 .append("\nEngine: ").append((r.totalMemory() - r.freeMemory()) >> 20).append(" of ").append(r.maxMemory() >> 20).append(" MB allowed")
                 .append("\nUnpacking: ").append(secs(unpackMs)).append("   Loading: ").append(secs(readyMs))
+                .append("\nEngine, most: ").append(heapMost).append(" MB")
+                .append("\nPress to answer: ").append(forge.intoplay.AppReport.pace())
+                .append("\nGames finished: ").append(games).append("   Minutes: ").append((SystemClock.elapsedRealtime() - startedAt) / 60000)
+                .append("\nBattery: ").append(batteryStart).append("% to ").append(batteryNow).append("%, warmest ").append(hottest / 10.0).append(" °C")
+                .append("\nHeat, worst (0 none, 2 slowed down, 4 critical): ").append(heatMost)
+                .append("\nLeft the app: ").append(away).append(" times")
                 .append("\nAndroid asked for memory back: ").append(trims).append(" times");
         if (!failed.isEmpty()) {
             t.append("\nStopped: ").append(failed);
         }
+        t.append("\n\nEach minute:\n").append(String.join("\n", MINUTES));
         t.append("\n\nLast lines:\n");
         synchronized (LOG) {
-            LOG.stream().skip(Math.max(0, LOG.size() - (failed.isEmpty() ? 12 : 40))).forEach(l -> t.append(l).append('\n'));
+            LOG.stream().skip(Math.max(0, LOG.size() - 150)).forEach(l -> t.append(l).append('\n'));
         }
-        new AlertDialog.Builder(this).setTitle("Into Play test").setMessage(t).setPositiveButton("Close", null).show();
+        return t.toString();
     }
 
     private static String secs(final long ms) {
@@ -248,6 +303,12 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        away++;
+    }
+
+    @Override
     public void onBackPressed() {
         moveTaskToBack(true);
     }
@@ -272,6 +333,9 @@ public final class MainActivity extends Activity {
             String l = new String(now.toByteArray(), StandardCharsets.UTF_8);
             now.reset();
             android.util.Log.i("IntoPlay", l);
+            if (l.startsWith("=== versus over") || l.startsWith("=== game over")) {
+                games++;
+            }
             synchronized (LOG) {
                 LOG.add(l.length() > 300 ? l.substring(0, 300) : l);
                 if (LOG.size() > 200) {
