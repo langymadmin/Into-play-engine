@@ -1,0 +1,13 @@
+# A commander of yours, and ways to lose it: where does it go?
+humanlife=40
+humanhand=Swords to Plowshares;Lightning Bolt;Fury;Thought Scour;Fireball;Izzet Charm
+humanbattlefield=Mountain;Mountain;Mountain;Mountain;Mountain;Island;Island;Island;Plains;Plains;Omnath, Locus of Creation|IsCommander
+humanlibrary=Forest;Brainstorm;Island;Shock;Forest;Opt;Mountain;Forest
+ailife=40
+aihand=Lightning Bolt;Terminate;Swords to Plowshares
+aibattlefield=Mountain;Mountain;Swamp;Plains;Serra Angel;Hill Giant
+ailibrary=Forest;Shock;Forest;Hill Giant;Forest;Forest;Forest
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

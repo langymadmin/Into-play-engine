@@ -59,6 +59,8 @@ def files(top):
 def code():
     src, classes, dex = OUT / "src", OUT / "classes", OUT / "dex"
     shutil.copytree(HERE / "src", src)
+    look = src / "forge/gamemodes/match/input"
+    shutil.copytree(ENGINE / "bridge/src/forge/gamemodes/match/input", look, dirs_exist_ok=True)
     for f in (ENGINE / "bridge/src/forge/intoplay").glob("*.java"):
         t = f.read_text(encoding="utf-8").replace("java.net.http.", "forge.intoplay.android.http.")
         t = t.replace('Paths.get("bridge"', 'Paths.get(System.getProperty("intoplay.home", "."), "bridge"')

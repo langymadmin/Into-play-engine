@@ -1,0 +1,13 @@
+# Every large choice on one table: targets, X, a copy to pay for, modes, milling, exiling, a long trigger.
+humanlife=20
+humanhand=Lightning Bolt;Fireball;Fury;Chain Lightning;Swords to Plowshares;Thought Scour;Izzet Charm;Forest
+humanbattlefield=Mountain;Mountain;Mountain;Mountain;Mountain;Island;Island;Island;Plains;Omnath, Locus of Creation
+humanlibrary=Forest;Brainstorm;Island;Shock;Forest;Opt;Mountain;Forest
+ailife=20
+aihand=Lightning Bolt;Chain Lightning;Giant Growth
+aibattlefield=Mountain;Mountain;Mountain;Forest;Forest;Serra Angel;Tarmogoyf;Hill Giant;Birds of Paradise
+ailibrary=Forest;Shock;Forest;Hill Giant;Forest;Forest;Forest
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

@@ -579,6 +579,28 @@ public class BridgeGui extends AbstractGuiGame {
                 j.addProperty("ability", si.isAbility());
                 j.addProperty("trigger", si.isTrigger());
                 j.addProperty("controller", si.getActivatingPlayer() == null ? null : si.getActivatingPlayer().getName());
+                // What it is aimed at, for both screens to show.
+                JsonArray at = new JsonArray(), atPlayers = new JsonArray(), atStack = new JsonArray();
+                for (forge.game.spellability.StackItemView part = si; part != null; part = part.getSubInstance()) {
+                    if (part.getTargetCards() != null) {
+                        part.getTargetCards().forEach(c -> at.add(c.getId()));
+                    }
+                    if (part.getTargetPlayers() != null) {
+                        part.getTargetPlayers().forEach(p -> atPlayers.add(p.getName()));
+                    }
+                    if (part.getTargetStackItems() != null) {
+                        part.getTargetStackItems().forEach(x -> atStack.add(x.getId()));
+                    }
+                }
+                if (at.size() > 0) {
+                    j.add("targets", at);
+                }
+                if (atPlayers.size() > 0) {
+                    j.add("targetPlayers", atPlayers);
+                }
+                if (atStack.size() > 0) {
+                    j.add("targetStack", atStack);
+                }
                 stack.add(j);
             }
         }
@@ -882,7 +904,55 @@ public class BridgeGui extends AbstractGuiGame {
             o.addProperty("card", card.getName());
             o.addProperty("cardId", card.getId());
         }
+        paying(o, playerView);
         send(o);
+    }
+
+    /**
+     * A payment says what it is for: "may" when not paying is an answer of its own
+     * (Chain Lightning's copy, Mana Leak), and what the spell being cast is aimed at,
+     * which is not on the stack yet.
+     */
+    private void paying(final JsonObject o, final PlayerView owner) {
+        try {
+            if (owner == null || !(controllerFor(owner.getName()) instanceof forge.player.PlayerControllerHuman h)) {
+                return;
+            }
+            forge.gamemodes.match.input.Input in = h.getInputQueue().getInput();
+            forge.game.spellability.SpellAbility sa = forge.gamemodes.match.input.PayLook.paying(in);
+            if (sa == null) {
+                return;
+            }
+            JsonObject pay = new JsonObject();
+            pay.addProperty("cost", forge.gamemodes.match.input.PayLook.cost(in));
+            if (forge.gamemodes.match.input.PayLook.optional(in)) {
+                pay.addProperty("may", true);
+                pay.addProperty("what", sa.getApi() == null ? "" : sa.getApi().name());
+                // Paying makes it happen; otherwise paying is what stops it.
+                pay.addProperty("does", sa.hasParam("UnlessSwitched") || !sa.hasParam("UnlessCost"));
+                pay.addProperty("text", String.valueOf(sa.getStackDescription()).trim());
+                if (sa.getHostCard() != null) {
+                    pay.addProperty("card", sa.getHostCard().getName());
+                    pay.addProperty("cardId", sa.getHostCard().getId());
+                }
+            } else {
+                JsonArray at = new JsonArray(), atPlayers = new JsonArray();
+                for (forge.game.spellability.TargetChoices t : sa.getAllTargetChoices()) {
+                    for (forge.game.GameObject g : t) {
+                        if (g instanceof forge.game.card.Card c) {
+                            at.add(c.getId());
+                        } else if (g instanceof forge.game.player.Player p) {
+                            atPlayers.add(p.getName());
+                        }
+                    }
+                }
+                pay.add("targets", at);
+                pay.add("targetPlayers", atPlayers);
+            }
+            o.add("pay", pay);
+        } catch (RuntimeException e) {
+            System.out.println("paying: " + e); // only how it looks
+        }
     }
 
     /** How often this seat was really asked something: tells a choice from an automatic pass (Rewind). */
@@ -1423,6 +1493,61 @@ public class BridgeGui extends AbstractGuiGame {
     }
 
     /**
+     * A number: X, how many counters, how many times to pay. Forge would offer a
+     * list of ten and "other"; the screen has a dial, with what the mana on the
+     * table can pay for marked on it when it is the X of a spell being cast.
+     */
+    @Override
+    public Integer getInteger(final String message, final int min, final int max, final boolean sortDesc) {
+        if (max <= min) {
+            return min;
+        }
+        JsonObject o = msg("number");
+        o.addProperty("askingFor", asking());
+        o.addProperty("message", message);
+        o.addProperty("min", min);
+        o.addProperty("max", (int) Math.min(max, (long) min + 999));
+        forSpellX(o, message);
+        JsonArray a = ask(o);
+        return a.size() == 0 ? null : Integer.valueOf(Math.max(min, Math.min(max, asIndex(a.get(0)))));
+    }
+
+    @Override
+    public Integer getInteger(final String message, final int min, final int max, final int cutoff) {
+        return getInteger(message, min, max, false);
+    }
+
+    private void forSpellX(final JsonObject o, final String message) {
+        forge.game.Game game = table.game;
+        PlayerView who = getCurrentPlayer();
+        if (game == null || who == null || message == null || !message.contains("X")) {
+            return;
+        }
+        try {
+            for (forge.game.player.Player p : game.getPlayers()) {
+                if (!p.getName().equals(who.getName())) {
+                    continue;
+                }
+                o.addProperty("mana", forge.ai.ComputerUtilMana.getAvailableManaEstimate(p) + p.getManaPool().totalMana());
+                forge.game.card.Card spell = null;
+                for (forge.game.card.Card c : game.getStackZone().getCards()) {
+                    if (c.getManaCost() != null && c.getManaCost().countX() > 0 && message.contains(c.getName())) {
+                        spell = c;
+                    }
+                }
+                if (spell != null) {
+                    o.addProperty("card", spell.getName());
+                    o.addProperty("cardId", spell.getId());
+                    o.addProperty("each", spell.getManaCost().countX());
+                    o.addProperty("fixed", spell.getManaCost().getCMC() + (spell.isCommander() ? 2 * p.getCommanderCast(spell) : 0));
+                }
+            }
+        } catch (RuntimeException e) {
+            System.out.println("number: " + e); // the question stands without it
+        }
+    }
+
+    /**
      * Send a question and park the engine thread until the client answers it.
      *
      * <p>Every blocking prompt goes through here, which is why there is one id
@@ -1563,6 +1688,10 @@ public class BridgeGui extends AbstractGuiGame {
         JsonObject list = msg("abilities");
         list.addProperty("cardId", hostCard == null ? 0 : hostCard.getId());
         list.addProperty("card", hostCard == null ? null : hostCard.getName());
+        if (hostCard != null && hostCard.getZone() != ZoneType.Battlefield && hostCard.getCurrentState().getManaCost() != null
+                && !hostCard.getCurrentState().getManaCost().isNoCost()) {
+            list.addProperty("mana", hostCard.getCurrentState().getManaCost().toString());
+        }
         JsonArray arr = new JsonArray();
         for (int i = 0; i < abilities.size(); i++) {
             JsonObject j = new JsonObject();
