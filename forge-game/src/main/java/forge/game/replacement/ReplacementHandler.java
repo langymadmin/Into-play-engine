@@ -239,6 +239,13 @@ public class ReplacementHandler {
      *            the run params,same as for triggers.
      * @return ReplacementResult, an enum that represents what happened to the replacement effect.
      */
+    private boolean puttingBack;
+
+    /** While a saved game's permanents are put back, only what they are copies of is asked. */
+    public void setPuttingBack(final boolean on) {
+        puttingBack = on;
+    }
+
     public ReplacementResult run(ReplacementType event, final Map<AbilityKey, Object> runParams) {
         final Object affected = runParams.get(AbilityKey.Affected);
         Player decider = null;
@@ -267,6 +274,9 @@ public class ReplacementHandler {
 
         // try out all layer
         for (ReplacementLayer layer : ReplacementLayer.values()) {
+            if (puttingBack && layer != ReplacementLayer.Copy) {
+                continue;
+            }
             List<ReplacementEffect> known = null;
             if (precomputed != null) {
                 known = new ArrayList<>(precomputed.getOrDefault(layer, Collections.emptyList()));

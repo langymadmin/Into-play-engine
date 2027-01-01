@@ -175,7 +175,7 @@ public final class MainActivity extends Activity {
         if (!failed.isEmpty()) {
             line.setText("The engine stopped: " + failed + "\n\nTap for the details");
         } else if (readyMs == 0) {
-            line.setText(stage + "…\n" + now + " MB");
+            line.setText(stage + "…");
         } else {
             if (!shown) {
                 shown = true;
@@ -186,7 +186,7 @@ public final class MainActivity extends Activity {
                 web.setVisibility(View.VISIBLE);
                 web.loadUrl("http://localhost:" + PORT + "/?ui=3");
             }
-            line.setText("Ready in " + secs(readyMs) + "  ·  " + now + " MB  ·  tap for the numbers");
+            line.setText("Ready in " + secs(readyMs) + "  ·  memory in use: " + now + " MB  ·  tap for the numbers");
         }
         ui.postDelayed(this::tick, readyMs == 0 ? 500 : 3000);
     }

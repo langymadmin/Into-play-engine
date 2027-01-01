@@ -724,6 +724,7 @@ public final class BridgeMain {
                 .collect(java.util.stream.Collectors.toList());
         forge.game.GameState st = new forge.game.GameState();
         st.parse(lines);
+        st.setPuttingBack(path.endsWith(Saves.STATE_FILE));
         // Already on the game thread inside the start hook, so applyGameOnThread
         // would do; applyToGame's invoke() runs it inline from here and keeps us
         // on Forge's own entry point.

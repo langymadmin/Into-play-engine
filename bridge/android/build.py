@@ -32,6 +32,9 @@ JARS = [ENGINE / "engine" / f"{j}.jar" for j in ["forge-into-play", "guava-33.3.
         *[f"netty-{n}-4.1.115.Final" for n in NETTY], "sentry-8.21.1", "gson-2.13.2", "tinylog-api-2.7.0", "tinylog-impl-2.7.0",
         "slf4j-api-2.0.16", "slf4j-tinylog-2.7.0", "commons-lang3-3.18.0", "commons-text-1.12.0", "commons-math3-3.6.1",
         "jgrapht-core-1.5.2", "jheaps-0.14", "apfloat-1.10.1", "org.jupnp-3.0.5", "org.jupnp.support-3.0.5", "xstream-1.4.21"]]
+# A Forge of its own, when the installed one is in use or older than the sources.
+if os.environ.get("FORGE_JAR"):
+    JARS[0] = Path(os.environ["FORGE_JAR"])
 # Adventure, quests, music, skins and ready-made decks are for Forge's own screens.
 SKIP = {"adventure", "quest", "skins", "music", "conquest", "deckgendecks", "geneticaidecks", "effects", "puzzle",
         "cube", "rogue", "fonts", "draft", "sealed", "tutorial", "licenses"}

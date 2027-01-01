@@ -81,6 +81,8 @@ public class GameState {
     private final Map<Card, CardCollection> cardToChosenCards = new HashMap<>();
     private final Map<Card, String> cardToChosenType = new HashMap<>();
     private final Map<Card, String> cardToChosenType2 = new HashMap<>();
+    private final Map<Card, java.util.List<java.util.function.Consumer<Card>>> cardToChosenOther = new HashMap<>();
+    private boolean puttingBack;
     private final Map<Card, List<String>> cardToRememberedId = new HashMap<>();
     private final Map<Card, List<String>> cardToImprintedId = new HashMap<>();
     private final Map<Card, List<String>> cardToMergedCards = new HashMap<>();
@@ -383,6 +385,18 @@ public class GameState {
             if (c.hasChosenType2()) {
                 newText.append("|ChosenType2:").append(c.getChosenType2());
             }
+            if (c.getChosenNumber() != null) {
+                newText.append("|ChosenNumber:").append(c.getChosenNumber());
+            }
+            if (c.getChosenPlayer() != null) {
+                newText.append("|ChosenPlayer:").append(getPlayerString(c.getChosenPlayer()));
+            }
+            if (c.getChosenMode() != null && !c.getChosenMode().isEmpty()) {
+                newText.append("|ChosenMode:").append(c.getChosenMode());
+            }
+            if (c.getChosenEvenOdd() != null) {
+                newText.append("|ChosenEvenOdd:").append(c.getChosenEvenOdd().name());
+            }
             if (!c.getNamedCard().isEmpty()) {
                 newText.append("|NamedCard:").append(c.getNamedCard());
             }
@@ -627,6 +641,7 @@ public class GameState {
         cardToChosenCards.clear();
         cardToChosenType.clear();
         cardToChosenType2.clear();
+        cardToChosenOther.clear();
         cardToMergedCards.clear();
         cardToScript.clear();
         cardAttackMap.clear();
@@ -696,6 +711,18 @@ public class GameState {
                 game.getPlayers().get(i).setLife(life, null);
             }
         }
+    }
+
+    /**
+     * A game that was saved goes on, rather than a position being set up: its
+     * permanents entered long ago. Nothing is asked or paid again for that.
+     */
+    public void setPuttingBack(final boolean saved) {
+        puttingBack = saved;
+    }
+
+    private void chosenOther(final Card c, final java.util.function.Consumer<Card> set) {
+        cardToChosenOther.computeIfAbsent(c, k -> new ArrayList<>()).add(set);
     }
 
     private String processManaPool(ManaPool manaPool) {
@@ -1060,6 +1087,8 @@ public class GameState {
         }
 
         // Chosen type
+        cardToChosenOther.forEach((c, all) -> all.forEach(set -> set.accept(c)));
+
         for (Entry<Card, String> entry : cardToChosenType.entrySet()) {
             Card c = entry.getKey();
             c.setChosenType(entry.getValue());
@@ -1219,12 +1248,14 @@ public class GameState {
                         c.setEntityAttachedTo(new CardCopyService(c).copyCard(true));
                     }
 
+                    p.getGame().getReplacementHandler().setPuttingBack(puttingBack);
                     if (cardsWithoutETBTrigs.contains(c)) {
                         p.getGame().getAction().moveTo(ZoneType.Battlefield, c, null, null);
                     } else {
                         p.getZone(ZoneType.Hand).add(c);
                         p.getGame().getAction().moveToPlay(c, null, null);
                     }
+                    p.getGame().getReplacementHandler().setPuttingBack(false);
 
                     c.setTapped(tapped);
                     c.setSickness(sickness);
@@ -1412,6 +1443,18 @@ public class GameState {
                     cardToChosenType.put(c, info.substring(info.indexOf(':') + 1));
                 } else if (info.startsWith("ChosenType2:")) {
                     cardToChosenType2.put(c, info.substring(info.indexOf(':') + 1));
+                } else if (info.startsWith("ChosenNumber:")) {
+                    final int number = Integer.parseInt(info.substring(info.indexOf(':') + 1));
+                    chosenOther(c, k -> k.setChosenNumber(number));
+                } else if (info.startsWith("ChosenPlayer:")) {
+                    final Player chosenPlayer = parsePlayerString(player.getGame(), info.substring(info.indexOf(':') + 1));
+                    chosenOther(c, k -> k.setChosenPlayer(chosenPlayer));
+                } else if (info.startsWith("ChosenMode:")) {
+                    final String mode = info.substring(info.indexOf(':') + 1);
+                    chosenOther(c, k -> k.setChosenMode(mode));
+                } else if (info.startsWith("ChosenEvenOdd:")) {
+                    final EvenOdd evenOdd = EvenOdd.valueOf(info.substring(info.indexOf(':') + 1));
+                    chosenOther(c, k -> k.setChosenEvenOdd(evenOdd));
                 } else if (info.startsWith("ChosenCards:")) {
                     CardCollection chosen = new CardCollection();
                     String[] idlist = info.substring(info.indexOf(':') + 1).split(",");
