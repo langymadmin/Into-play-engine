@@ -140,6 +140,37 @@ final class Table {
     /** Both have agreed on a new game and are choosing decks: who is ready, with what. */
     private volatile java.util.Map<String, JsonObject> regroup;
 
+    /** Best of one or three, as the host said, and the games each has won. */
+    private volatile int bestOf = 1;
+    private final java.util.Map<String, Integer> wins = new java.util.concurrent.ConcurrentHashMap<>();
+    /** The game whose end is in `wins` already: both screens are told of it. */
+    private volatile forge.game.Game counted;
+
+    private static int bestOf(final JsonObject setup) {
+        return setup != null && setup.has("bestOf") && setup.get("bestOf").isJsonPrimitive() && setup.get("bestOf").getAsInt() == 3 ? 3 : 1;
+    }
+
+    /** A match that is not decided: the next game is part of it, and nobody is asked whether. */
+    private boolean matchGoesOn() {
+        return bestOf > 1 && wins.values().stream().noneMatch(n -> n > bestOf / 2);
+    }
+
+    /** {"bestOf":3,"wins":{"Ann":1,"Bob":0},"over":false}, for the end of a game and for a screen that comes back. */
+    private synchronized JsonObject match(final forge.game.Game over) {
+        if (over != null && over != counted && over.isGameOver() && over.getOutcome() != null) {
+            counted = over;
+            if (!over.getOutcome().isDraw() && over.getOutcome().getWinningLobbyPlayer() != null) {
+                wins.merge(over.getOutcome().getWinningLobbyPlayer().getName(), 1, Integer::sum);
+            }
+        }
+        JsonObject o = new JsonObject(), w = new JsonObject();
+        o.addProperty("bestOf", bestOf);
+        pair.keySet().forEach(n -> w.addProperty(n, wins.getOrDefault(n, 0)));
+        o.add("wins", w);
+        o.addProperty("over", !matchGoesOn());
+        return o;
+    }
+
     private String otherSeat(final String seat) {
         return pair.keySet().stream().filter(s -> !s.equals(seat)).findFirst().orElse(null);
     }
@@ -171,6 +202,12 @@ final class Table {
     private void wantNext(final String from, final String what) {
         String other = otherSeat(from);
         if (other == null || regroup != null || !("rematch".equals(what) || "new".equals(what) || "side".equals(what))) {
+            return;
+        }
+        // The next game of a match is agreed already.
+        if ("side".equals(what) && versusOver && matchGoesOn()) {
+            nextWhat = what;
+            goNext();
             return;
         }
         // Both asked for the same: agreed.
@@ -230,6 +267,10 @@ final class Table {
         java.util.Map<String, Channel> screens = new java.util.HashMap<>(seatChannels);
         java.util.Map<Channel, String> phones = new java.util.HashMap<>(handSeat);
         java.util.Map<String, BridgeGui> old = new java.util.HashMap<>(seatGuis);
+        // Anything but the next game of the match begins a new one.
+        if (!"side".equals(what) || !matchGoesOn()) {
+            wins.clear();
+        }
         if ("rematch".equals(what)) {
             System.out.println("versus: rematch, " + names.get(0) + " vs " + names.get(1));
             pair.values().forEach(s -> s.remove("resume"));
@@ -239,7 +280,7 @@ final class Table {
             return;
         }
         siding = "side".equals(what);
-        sideFirst = siding ? first : null;
+        sideFirst = siding && first != null ? "asks:" + first : null;
         System.out.println("versus: " + (siding ? "sideboards, " : "new game, ") + names.get(0) + " and " + names.get(1) + " choose decks");
         endEverything();
         // The seats stay theirs while they choose, through a reload too.
@@ -269,6 +310,9 @@ final class Table {
         o.addProperty("ready", r.containsKey(seat));
         o.addProperty("theyReady", r.containsKey(otherSeat(seat)));
         o.addProperty("side", siding);
+        if (bestOf > 1) {
+            o.add("match", match(null));
+        }
         sendSeat(seat, o.toString());
     }
 
@@ -294,6 +338,7 @@ final class Table {
         java.util.Map<String, Channel> screens = new java.util.HashMap<>(seatChannels);
         java.util.Map<Channel, String> phones = new java.util.HashMap<>(handSeat);
         JsonObject host = r.get(a), guest = r.get(b);
+        host.addProperty("bestOf", bestOf);
         regroup = null;
         endEverything();
         startPair(a, screens.get(a), host, b, screens.get(b), guest, siding && sideFirst != null ? sideFirst : firstOf(host, a, b), phones, java.util.Map.of());
@@ -541,12 +586,18 @@ final class Table {
         o.addProperty("code", code);
         seatCodes.forEach(seats::addProperty);
         o.add("seats", seats);
+        JsonObject won = new JsonObject();
+        wins.forEach(won::addProperty);
+        o.add("wins", won);
         return o;
     }
 
     void takeBack(final JsonObject keys) {
         if (keys != null && keys.has("seats")) {
             keys.getAsJsonObject("seats").entrySet().forEach(e -> seatCodes.put(e.getKey(), e.getValue().getAsString()));
+            if (keys.has("wins")) {
+                keys.getAsJsonObject("wins").entrySet().forEach(e -> wins.put(e.getKey(), e.getValue().getAsInt()));
+            }
         }
     }
 
@@ -641,6 +692,7 @@ final class Table {
         JsonObject o = new JsonObject(), h = versusHost;
         o.addProperty("host", nameOf(h, "Player 1"));
         o.addProperty("format", h == null ? "" : word(h, "format"));
+        o.addProperty("bestOf", bestOf(h));
         o.addProperty("open", openTable);
         o.addProperty("since", (System.currentTimeMillis() - waitingSince) / 1000);
         if (openTable) {
@@ -689,6 +741,9 @@ final class Table {
             a.add(d);
         });
         o.add("decks", a);
+        if (bestOf > 1) {
+            o.add("match", match(game));
+        }
     }
 
     /** For /room/check, asked with this table's room and code: what there is to join. */
@@ -846,6 +901,7 @@ final class Table {
         o.addProperty("youHost", youHost);
         o.addProperty("open", openTable);
         o.addProperty("format", word(versusHost, "format"));
+        o.addProperty("bestOf", bestOf(versusHost));
         // Resuming a two-player game: the second player only has to come back.
         if (versusHost != null && versusHost.has("resume")) {
             JsonObject sv = saves.setup();
@@ -907,6 +963,11 @@ final class Table {
             guestSetup.addProperty("name", sv.get("nameB").getAsString());
         } else {
             guestSetup = setup;
+        }
+        bestOf = bestOf(host);
+        // A match taken up again goes on at its score (takeBack).
+        if (sv == null) {
+            wins.clear();
         }
         String a = nameOf(host, "Player 1");
         String b = nameOf(guestSetup, "Player 2");

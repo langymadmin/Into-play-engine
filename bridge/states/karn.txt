@@ -1,0 +1,14 @@
+# The legend rule on one's own cards, and a card from the sideboard: Karn in play and another in
+# hand, mana for it, and Ulamog to exile twenty of theirs.
+# No blank lines: GameState's splitLine reads charAt(0) without a length check.
+humanlife=20
+humanhand=Karn, the Great Creator;Urza's Saga;Ornithopter
+humanbattlefield=Karn, the Great Creator|Counters:LOYALTY=5;Wastes;Wastes;Wastes;Wastes;Great Furnace;Frogmite;Memnite;Ulamog, the Ceaseless Hunger
+humanlibrary=Shadowspear;Mox Opal;Frogmite;Island;Mountain;Thoughtcast;Ornithopter
+ailife=20
+ailibrary=Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes;Wastes
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
+humansideboard=Shadowspear;Liquimetal Coating;The Stone Brain

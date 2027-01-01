@@ -1,0 +1,13 @@
+# Urza's Saga to play and keep for three turns: with its last trigger on the stack it can
+# still be tapped for mana, or for its Construct. Affinity round it.
+# No blank lines: GameState's splitLine reads charAt(0) without a length check.
+humanlife=20
+humanhand=Urza's Saga;Thoughtcast;Frogmite;Galvanic Blast
+humanbattlefield=Great Furnace;Seat of the Synod;Ornithopter;Springleaf Drum
+humanlibrary=Shadowspear;Mox Opal;Frogmite;Island;Mountain;Thoughtcast;Ornithopter
+ailife=20
+ailibrary=Swamp;Swamp;Swamp;Swamp
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

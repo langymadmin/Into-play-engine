@@ -675,7 +675,7 @@ public class BridgeGui extends AbstractGuiGame {
             m.addProperty("B", pool.getAmountOfColor(forge.card.MagicColor.BLACK));
             m.addProperty("R", pool.getAmountOfColor(forge.card.MagicColor.RED));
             m.addProperty("G", pool.getAmountOfColor(forge.card.MagicColor.GREEN));
-            m.addProperty("C", pool.getAmountOfColor(forge.card.MagicColor.COLORLESS));
+            m.addProperty("C", pool.getAmountOfColor((byte) forge.card.mana.ManaAtom.COLORLESS));
             s.add("mana", m);
         }
         // For the screen's mana strip: this turn's (storm, prowess) and the game's.

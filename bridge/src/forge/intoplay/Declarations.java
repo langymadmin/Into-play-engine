@@ -216,7 +216,15 @@ final class Declarations {
                     break;
                 case "sacrifice":
                     if (card == null) { return; }
-                    game.getAction().sacrifice(List.of(card), null, true, AbilityKey.newMap());
+                    // Forge looks the card up in how the table was a moment ago.
+                    java.util.Map<AbilityKey, Object> before = AbilityKey.newMap();
+                    forge.game.card.CardZoneTable moved = new forge.game.card.CardZoneTable(game.copyLastStateBattlefield(), game.copyLastStateGraveyard());
+                    AbilityKey.addCardZoneTableParams(before, moved);
+                    if (game.getAction().sacrifice(List.of(card), null, true, before).isEmpty()) {
+                        gui.tell(List.of(card.getName() + " can't be sacrificed."));
+                        return;
+                    }
+                    moved.triggerChangesZoneAll(game, null);
                     said = "sacrificed " + card.getName();
                     break;
                 case "exile":
@@ -479,7 +487,7 @@ final class Declarations {
             case "B": return forge.card.MagicColor.BLACK;
             case "R": return forge.card.MagicColor.RED;
             case "G": return forge.card.MagicColor.GREEN;
-            default: return forge.card.MagicColor.COLORLESS;
+            default: return (byte) forge.card.mana.ManaAtom.COLORLESS; // what the pool knows it by: MagicColor has 0 for it
         }
     }
 

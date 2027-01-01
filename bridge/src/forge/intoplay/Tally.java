@@ -142,7 +142,18 @@ final class Tally {
             for (Object e : (List<?>) h.was()) {
                 Object[] cell = (Object[]) e;
                 if (Long.valueOf(0L).equals(cell[1])) {
-                    t.put((Long) cell[0], 0L, cell[2]);
+                    // A card that left and came back is another object: what it had gained
+                    // belongs to the old one, and could not be used from here (Urza's
+                    // Saga, taken back from its last chapter, made no mana).
+                    Object v = cell[2];
+                    if (t != h.live()) {
+                        if (v instanceof forge.game.card.ICardTraitChanges x) {
+                            v = x.copy(c, false);
+                        } else if (v instanceof forge.game.keyword.KeywordsChange x) {
+                            v = x.copy(c, false);
+                        }
+                    }
+                    t.put((Long) cell[0], 0L, v);
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException e) {

@@ -143,6 +143,13 @@ public final class BridgeMain {
                         if (t.saves.resuming) {
                             return game.getPlayers().get(0);
                         }
+                        if (first != null && first.startsWith("asks:") && !getName().equals(first.substring(5))) {
+                            for (Player candidate : game.getPlayers()) {
+                                if (first.substring(5).equals(candidate.getName())) {
+                                    return candidate.getController().chooseStartingPlayer(isFirstGame);
+                                }
+                            }
+                        }
                         String seat = "me".equals(first) ? SEAT
                                 : "them".equals(first) ? t.offTable
                                 : first != null && first.startsWith("seat:") ? first.substring(5) : null;
@@ -153,7 +160,8 @@ public final class BridgeMain {
                                 }
                             }
                         }
-                        return super.chooseStartingPlayer(isFirstGame);
+                        // Asked as who lost the last game, not as who won a toss.
+                        return super.chooseStartingPlayer(isFirstGame && (first == null || !first.startsWith("asks:")));
                     }
 
                     // Two piles: whoever separates, it is one panel on the
@@ -332,6 +340,16 @@ public final class BridgeMain {
             }
             d.getMain().add(pc, n);
             total += n;
+        }
+        // The sideboard: what Karn, the Great Creator and the wishes look through.
+        if (setup.has("side") && setup.get("side").isJsonArray()) {
+            for (com.google.gson.JsonElement e : setup.getAsJsonArray("side")) {
+                com.google.gson.JsonObject entry = e.getAsJsonObject();
+                PaperCard pc = printed(db, entry.get("name").getAsString().trim());
+                if (pc != null) {
+                    d.getOrCreate(forge.deck.DeckSection.Sideboard).add(pc, entry.has("count") ? entry.get("count").getAsInt() : 1);
+                }
+            }
         }
         // Commanders go in their own section, which is what makes the game put
         // them in the command zone rather than shuffle them into the library.
@@ -834,7 +852,8 @@ public final class BridgeMain {
         Deck deckB = deckFrom(b.setup, guiB);
         final boolean commander = !deckA.getCommanders().isEmpty() || !deckB.getCommanders().isEmpty();
         // "first": a seat's name, or anything else for Forge's coin.
-        String firstSeat = first == null ? null : "seat:" + first;
+        // "asks:" and a name: whoever lost the last game of a match says who begins.
+        String firstSeat = first == null || first.startsWith("asks:") ? first : "seat:" + first;
         List<RegisteredPlayer> registered = new ArrayList<>();
         registered.add((commander ? RegisteredPlayer.forCommander(deckA) : new RegisteredPlayer(deckA))
                 .setPlayer(lobbyPlayer(t, a.name, firstSeat)));

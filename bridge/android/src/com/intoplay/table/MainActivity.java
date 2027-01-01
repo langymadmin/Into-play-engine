@@ -56,6 +56,8 @@ public final class MainActivity extends Activity {
     private static volatile long unpackMs, readyMs, peakMb, freeBeforeMb, lowestFreeMb = Long.MAX_VALUE;
     private static volatile int trims;
     private static volatile int games;
+    /** Games being played on this device now: the line at the top makes way for them. */
+    private static final java.util.concurrent.atomic.AtomicInteger PLAYING = new java.util.concurrent.atomic.AtomicInteger();
     private static volatile String others = "";
     /** What the relay page (far.html) last said of the website: listed, ready, no website, quiet. */
     private static volatile String online = "";
@@ -210,6 +212,7 @@ public final class MainActivity extends Activity {
         lowestFreeMb = Math.min(lowestFreeMb, free);
         sample(now, free);
         if (!failed.isEmpty()) {
+            line.setVisibility(View.VISIBLE);
             line.setText("The engine stopped: " + failed + "\n\nTap for the details");
         } else if (readyMs == 0) {
             line.setText(stage + "…\n\n");
@@ -229,6 +232,7 @@ public final class MainActivity extends Activity {
                 others = forge.intoplay.AppReport.address(PORT);
             }
             boolean over = games > shownGames;
+            line.setVisibility(PLAYING.get() > 0 ? View.GONE : View.VISIBLE);
             line.setTextSize(over ? 17 : 11);
             line.setText(over ? "Game over  ·  tap here to send the report"
                     : (guests > 0 ? "Connected over the internet" : online.equals("listed") ? "Your table is on tables.into-play.com"
@@ -388,6 +392,9 @@ public final class MainActivity extends Activity {
             android.util.Log.i("IntoPlay", l);
             if (l.startsWith("=== versus over") || l.startsWith("=== game over")) {
                 games++;
+                PLAYING.updateAndGet(n -> Math.max(0, n - 1));
+            } else if (l.startsWith("=== starting ")) {
+                PLAYING.incrementAndGet();
             }
             // The same at every start, and it pushed out what the report is for.
             if (l.contains("was not assigned to any set") || l.startsWith("Upcoming set") || l.startsWith("Read cards") || l.startsWith("Language ")) {
