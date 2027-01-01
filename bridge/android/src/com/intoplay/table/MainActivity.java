@@ -231,7 +231,7 @@ public final class MainActivity extends Activity {
             boolean over = games > shownGames;
             line.setTextSize(over ? 17 : 11);
             line.setText(over ? "Game over  ·  tap here to send the report"
-                    : (guests > 0 ? "Connected over the internet" : online.equals("listed") ? "Your table is on play.into-play.com"
+                    : (guests > 0 ? "Connected over the internet" : online.equals("listed") ? "Your table is on tables.into-play.com"
                             : online.equals("no website") ? "The website doesn't answer" : "")
                     + (guests > 0 || online.equals("listed") || online.equals("no website") ? "  ·  " : "")
                     + (others.isEmpty() ? "No Wi-Fi" : "Same Wi-Fi: " + others) + "  ·  tap for the report");
