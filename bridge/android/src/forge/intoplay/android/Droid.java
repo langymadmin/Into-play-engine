@@ -43,4 +43,21 @@ public final class Droid {
         }
         return r == boolean.class ? Boolean.FALSE : null;
     }
+
+    /** URLDecoder and URLEncoder take a charset itself only since Android 13. */
+    public static String decode(final String s, final java.nio.charset.Charset c) {
+        try {
+            return java.net.URLDecoder.decode(s, c.name());
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public static String encode(final String s, final java.nio.charset.Charset c) {
+        try {
+            return java.net.URLEncoder.encode(s, c.name());
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }

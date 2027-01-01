@@ -1005,11 +1005,15 @@ final class Table {
     }
 
     final class Handler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
+        /** Let in to look at an open table, or turned away: may join it, and say nothing else. */
+        private volatile boolean visitor;
 
         @Override
         public void userEventTriggered(final ChannelHandlerContext ctx, final Object evt) throws Exception {
             if (evt instanceof WebSocketServerProtocolHandler.HandshakeComplete hs) {
                 sockets.add(ctx.channel());
+                java.util.Map<String, String> who = BridgeServer.query(hs.requestUri());
+                visitor = who.containsKey("open") && !codeIn(hs.requestUri()) && seatOfCode(who.get("code")) == null;
                 // A second screen for the same game (the phone's hand): join,
                 // do not start anything. It is told who sits where — the
                 // "open" the tablet got when the game began — and asks for the
@@ -1023,6 +1027,7 @@ final class Table {
                     // code, joins their seat and hears only what they may see.
                     String hand = seatOfCode(BridgeServer.query(hs.requestUri()).get("code"));
                     if (hand == null && (!codeIn(hs.requestUri()) || versusLive() || regroup != null)) {
+                        visitor = true;
                         ctx.channel().writeAndFlush(new TextWebSocketFrame("{\"t\":\"denied\",\"why\":\"code\",\"hand\":true}"));
                         super.userEventTriggered(ctx, evt);
                         return;
@@ -1068,6 +1073,7 @@ final class Table {
                     // Back to a seat: with that player's own code (a name
                     // alone is easy to guess).
                     if (sg != null && may == null) {
+                        visitor = true;
                         ctx.channel().writeAndFlush(new TextWebSocketFrame("{\"t\":\"denied\",\"why\":\"code\",\"game\":true}"));
                         super.userEventTriggered(ctx, evt);
                         return;
@@ -1246,6 +1252,12 @@ final class Table {
                 return;
             }
             wire.add(String.valueOf(channelSeat.getOrDefault(ctx.channel(), "")), true, frame.text());
+            if (visitor && !"join".equals(t)) {
+                if (!channelSeat.containsKey(ctx.channel())) {
+                    return;
+                }
+                visitor = false; // seated since
+            }
             // The second player joining a waiting versus game.
             if ("join".equals(t)) {
                 // With the table's code (typed, or in the host's link), or at

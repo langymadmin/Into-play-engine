@@ -66,6 +66,7 @@ def code():
         t = t.replace('Paths.get("bridge"', 'Paths.get(System.getProperty("intoplay.home", "."), "bridge"')
         for pc, droid in [("java.util.HexFormat.of().formatHex(", "hex("), ("Files.readString(", "readString("), ("Files.writeString(", "writeString(")]:
             t = t.replace(pc, "forge.intoplay.android.Droid." + droid)
+        t = re.sub(r"\b(?:java\.net\.)?URL(De|En)coder\.(de|en)code\(", r"forge.intoplay.android.Droid.\2code(", t)
         t = t.replace("InvocationHandler.invokeDefault(proxy, method, args)", "forge.intoplay.android.Droid.usual(method)")
         (src / "forge/intoplay" / f.name).write_text(t, encoding="utf-8")
     classes.mkdir()
@@ -92,7 +93,8 @@ def pack():
             if top not in SKIP and top != "cardsfolder" and (top != "languages" or "en-US" in rel):
                 z.write(p, "forge-gui/res/" + rel)
         for p, rel in files(APP):
-            z.write(p, "app/" + rel)
+            # Nobody's address goes to other people's devices.
+            z.writestr("app/" + rel, re.sub(rb"[\w.+-]+@gmail\.com", b"", p.read_bytes()) if rel.endswith(".js") else p.read_bytes())
 
 
 def assemble(dex):
