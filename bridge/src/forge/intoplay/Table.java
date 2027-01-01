@@ -1391,9 +1391,11 @@ final class Table {
             switch (t) {
                 case "ok":
                     if (c != null) c.selectButtonOk();
+                    g.pressed();
                     break;
                 case "cancel":
                     if (c != null) c.selectButtonCancel();
+                    g.pressed();
                     break;
                 case "concede":
                     if (c != null) c.concede();

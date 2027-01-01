@@ -974,6 +974,36 @@ public class BridgeGui extends AbstractGuiGame {
         send(o);
     }
 
+    /**
+     * A button was pressed. Between two players Forge may have nothing more to ask
+     * us then, and says so to nobody: a payment one said no to would stay on the
+     * screen, and come back after a reload. So a moment later the screen is told.
+     */
+    void pressed() {
+        if (versus) {
+            java.util.concurrent.CompletableFuture.delayedExecutor(450, java.util.concurrent.TimeUnit.MILLISECONDS).execute(this::nothingToDecide);
+        }
+    }
+
+    private void nothingToDecide() {
+        if (retired || ended || !openAsks.isEmpty() || getLocalPlayers() == null || getGameView() == null) {
+            return;
+        }
+        for (PlayerView mine : getLocalPlayers()) {
+            if (!(controllerFor(mine.getName()) instanceof forge.player.PlayerControllerHuman h) || h.getInputQueue().getInput() != null
+                    || h.mayAutoPass()) {
+                continue;
+            }
+            for (PlayerView other : getGameView().getPlayers()) {
+                if (!isMine(other)) {
+                    updateButtons(mine, "", "", false, false, false);
+                    showPromptMessage(mine, "Waiting for " + other.getName() + "...", null);
+                    return;
+                }
+            }
+        }
+    }
+
     @Override
     public void flashIncorrectAction() {
         send(msg("rejected"));

@@ -57,6 +57,10 @@ public final class MainActivity extends Activity {
     private static volatile int trims;
     private static volatile int games;
     private static volatile String others = "";
+    /** What the relay page (far.html) last said of the website: listed, ready, no website, quiet. */
+    private static volatile String online = "";
+    private static volatile int guests;
+    private static final String FORGE = "The rules are Forge's (GPL-3.0). Their source, with our changes:\ngithub.com/langymadmin/Into-play-engine";
     private static long startedAt;
     private static int batteryStart = -1, batteryNow, hottest, heatMost, away, heapMost;
     /** One line a minute: minutes, memory, engine, free, battery, heat. */
@@ -66,6 +70,8 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView line;
     private WebView web;
+    /** Carries the engine to players on other networks; unseen, and never leaves its page. */
+    private WebView far;
     private boolean shown;
 
     @Override
@@ -86,10 +92,30 @@ public final class MainActivity extends Activity {
         line.setOnClickListener(v -> report());
         root.addView(line, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
+        set(web);
+        far = new WebView(this);
+        far.setBackgroundColor(Color.rgb(13, 43, 42));
+        // One dot in the corner: a page that is not on the screen at all is put to sleep.
+        root.addView(far, 0, new FrameLayout.LayoutParams(1, 1, Gravity.BOTTOM | Gravity.START));
+        set(far);
+        far.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(final android.webkit.ConsoleMessage m) {
+                String said = m.message();
+                if (said.startsWith("far: ")) {
+                    System.out.println(said);
+                    String what = said.substring(5);
+                    if (what.equals("listed") || what.equals("ready") || what.equals("no website") || what.equals("quiet")) {
+                        online = what;
+                    } else if (what.startsWith("a guest is connected")) {
+                        guests++;
+                    } else if (what.startsWith("a guest is gone") && guests > 0 && !what.contains("no way through")) {
+                        guests--;
+                    }
+                }
+                return true;
+            }
+        });
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -186,7 +212,8 @@ public final class MainActivity extends Activity {
         if (!failed.isEmpty()) {
             line.setText("The engine stopped: " + failed + "\n\nTap for the details");
         } else if (readyMs == 0) {
-            line.setText(stage + "…");
+            line.setText(stage + "…\n\n");
+            line.append(small(FORGE));
         } else {
             if (!shown) {
                 shown = true;
@@ -196,6 +223,7 @@ public final class MainActivity extends Activity {
                 line.setLayoutParams(new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
                 web.setVisibility(View.VISIBLE);
                 web.loadUrl("http://localhost:" + PORT + "/?ui=3");
+                far.loadUrl("http://localhost:" + PORT + "/far.html");
             }
             if (others.isEmpty()) {
                 others = forge.intoplay.AppReport.address(PORT);
@@ -203,9 +231,26 @@ public final class MainActivity extends Activity {
             boolean over = games > shownGames;
             line.setTextSize(over ? 17 : 11);
             line.setText(over ? "Game over  ·  tap here to send the report"
-                    : (others.isEmpty() ? "No Wi-Fi: nobody else can join" : "On the same Wi-Fi, open " + others) + "  ·  tap for the report");
+                    : (guests > 0 ? "Connected over the internet" : online.equals("listed") ? "Your table is on play.into-play.com"
+                            : online.equals("no website") ? "The website doesn't answer" : "")
+                    + (guests > 0 || online.equals("listed") || online.equals("no website") ? "  ·  " : "")
+                    + (others.isEmpty() ? "No Wi-Fi" : "Same Wi-Fi: " + others) + "  ·  tap for the report");
         }
         ui.postDelayed(this::tick, readyMs == 0 ? 500 : 3000);
+    }
+
+    private static void set(final WebView w) {
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setUserAgentString(s.getUserAgentString() + " IntoPlayApp/1"); // lib/far.js
+    }
+
+    private static CharSequence small(final String t) {
+        android.text.SpannableString s = new android.text.SpannableString(t);
+        s.setSpan(new android.text.style.RelativeSizeSpan(0.62f), 0, t.length(), 0);
+        return s;
     }
 
     private void sample(final long now, final long free) {
@@ -258,6 +303,8 @@ public final class MainActivity extends Activity {
         if (!failed.isEmpty()) {
             t.append("\nStopped: ").append(failed);
         }
+        t.append("\nOver the internet: ").append(online.isEmpty() ? "not asked" : online).append(", ").append(guests).append(" connected now");
+        t.append("\n\n").append(FORGE);
         t.append("\n\nEach minute:\n").append(String.join("\n", MINUTES));
         t.append("\n\nLast lines:\n");
         synchronized (LOG) {
@@ -317,6 +364,7 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
         web.destroy();
+        far.destroy();
         super.onDestroy();
     }
 
