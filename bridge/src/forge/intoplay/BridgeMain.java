@@ -164,6 +164,34 @@ public final class BridgeMain {
                         return super.chooseStartingPlayer(isFirstGame && (first == null || !first.startsWith("asks:")));
                     }
 
+                    // Which card somebody with paper cards discards, they choose themselves, at
+                    // the table: here are only stand-ins for their hand, one as good as another.
+                    @Override
+                    public forge.game.card.CardCollectionView chooseCardsToDiscardFrom(final Player who, final forge.game.spellability.SpellAbility sa,
+                            final forge.game.card.CardCollection valid, final int min, final int max, final forge.game.player.DelayedReveal reveal) {
+                        if (t.isOffTable(who.getName()) && t.isOffTable(p.getName()) && valid.size() >= min) {
+                            return theirs(valid, min);
+                        }
+                        return super.chooseCardsToDiscardFrom(who, sa, valid, min, max, reveal);
+                    }
+
+                    @Override
+                    public forge.game.card.CardCollectionView chooseCardsToDiscardUnlessType(final int num, final forge.game.card.CardCollectionView hand,
+                            final String[] types, final forge.game.spellability.SpellAbility sa) {
+                        return t.isOffTable(p.getName()) && hand.size() >= num ? theirs(hand, num) : super.chooseCardsToDiscardUnlessType(num, hand, types, sa);
+                    }
+
+                    private forge.game.card.CardCollectionView theirs(final forge.game.card.CardCollectionView hand, final int n) {
+                        if (n > 0 && getGui() instanceof BridgeGui g) {
+                            g.tell(List.of(p.getName() + " discards " + (n == 1 ? "a card." : n + " cards.")));
+                        }
+                        return new forge.game.card.CardCollection(hand.subList(0, n));
+                    }
+
+                    private boolean allAlike(final forge.game.card.CardCollectionView l) {
+                        return l.stream().map(forge.game.card.Card::getName).distinct().count() < 2;
+                    }
+
                     // In which order cards go to exile, or come into play together, is asked
                     // of nobody at a table: fifteen cards to put in order, for nothing.
                     @Override
@@ -183,6 +211,9 @@ public final class BridgeMain {
                             final java.util.Map<String, Object> params) {
                         // This seat's own screen (two in a versus game).
                         BridgeGui gui = getGui() instanceof BridgeGui own ? own : null;
+                        if (t.isOffTable(p.getName()) && min > 0 && sourceList.size() >= min && allAlike(sourceList)) {
+                            return new forge.game.card.CardCollection(sourceList.subList(0, min));
+                        }
                         if (gui == null || sa == null || sa.getApi() != forge.game.ability.ApiType.TwoPiles) {
                             return super.chooseCardsForEffect(sourceList, sa, title, min, max, isOptional, params);
                         }

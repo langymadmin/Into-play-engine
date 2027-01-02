@@ -64,6 +64,7 @@ async function screen(name, log) {
   s.js = async (x) => { const r = await on("Runtime.evaluate", { expression: x, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || "js"); return r.result.value; };
   s.look = () => s.js("window.__robot ? window.__robot.look() : { none: true }");
   s.tap = async (p, why) => { if (!p) return; const [x, y] = p; log(`${name} tap ${Math.round(x)},${Math.round(y)} ${why}`); await on("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }); await wait(40); await on("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }); };
+  s.wheel = () => on("Input.dispatchMouseEvent", { type: "mouseWheel", x: W / 2, y: H * 0.5, deltaX: 0, deltaY: 420 }).catch(() => {});
   s.type = (t) => on("Input.insertText", { text: t });
   s.go = (u) => on("Page.navigate", { url: u });
   s.shot = async (f) => { const r = await on("Page.captureScreenshot", { format: "jpeg", quality: 55 }); writeFileSync(f, Buffer.from(r.data, "base64")); };
@@ -84,7 +85,7 @@ const NEVER = /^[−+-]\d+ life|phantom: |leave|concede|report|new game|rematch|
 function player(s, d, rand, say, seen) {
   // Piles and cards that only look: one look, then away.
   const any = (l) => l[Math.floor(rand() * l.length)];
-  let last = "", same = 0, since = Date.now(), tried = new Map(), steps = 0, note = null, mana = null, moments = new Map(), lastLit = null, over = { title: "", n: 0 }, lastTurn = 0, sided = false, paying = null;
+  let last = "", same = 0, since = Date.now(), tried = new Map(), steps = 0, note = null, mana = null, moments = new Map(), lastLit = null, over = { title: "", n: 0 }, lastTurn = 0, sided = false, paying = null, late = null;
   const fault = async (kind, what, more = "") => say(s, kind, what, more);
   return async () => {
     const o = await s.look().catch(() => null); steps++;
@@ -105,10 +106,10 @@ function player(s, d, rand, say, seen) {
     for (const r of o.refused) if (lastLit?.id === r.id && Date.now() - lastLit.at < 4000) await fault("lit as playable, then refused", lastLit.name);
     if (steps % 12 === 0) { for (const b of await s.js("window.__robot.pictures()").catch(() => [])) await fault("a wrong picture on the board", b); if (!o.over && !o.question && o.mine) { await wait(400); const un = await s.js("window.__robot.reach()").catch(() => []); await wait(500); const still = un.length ? await s.js("window.__robot.reach()").catch(() => []) : []; const hid = [...new Set(un.filter((x) => still.includes(x)))].map((u) => u.replace(/\d+/g, "#").slice(0, 30)); if (hid.length) await fault("cannot be touched", hid.length > 3 ? `${hid.slice(0, 3).join(", ")} and ${hid.length - 3} more` : hid.join(", "), `while: ${(o.ask?.text || "").split("\n").pop().slice(0, 80)}`); } }
     // The same moment again (after taking back): the same things can be played.
-    if (o.mine && !o.over && !o.select && !o.question && !o.stack.length && /^Priority/.test(o.ask?.text || "")) { const names = [...o.hand, ...o.field].filter((c) => o.playable.includes(c.id)).map((c) => c.name).sort().join(", "), was = moments.get(o.fp); if (was == null) moments.set(o.fp, { names, steps }); else if (was.names !== names && steps - was.steps > 2) { const miss = was.names.split(", ").filter((n) => !names.split(", ").includes(n)); if (miss.length) await fault("the same moment, but this can no longer be played", miss.join(", "), "after taking back"); } }
+    if (o.mine && !o.over && !o.select && !o.question && !o.stack.length && /^Priority/.test(o.ask?.text || "")) { await wait(0); const names = [...o.hand, ...o.field].filter((c) => o.playable.includes(c.id)).map((c) => c.name).sort().join(", "), was = moments.get(o.fp); if (was == null) moments.set(o.fp, { names, steps }); else if (was.names !== names && steps - was.steps > 2) { const miss = was.names.split(", ").filter((n) => !names.split(", ").includes(n)); if (miss.length && late === o.fp) await fault("the same moment, but this can no longer be played", miss.join(", "), "after taking back"); late = late === o.fp ? null : o.fp; } }
     // Choices.
     if (o.over || o.select || o.question) {
-      const cards = [...(o.select?.cards || []).map((c) => c.name), ...(o.question?.options || []).filter((x) => x.cardId).map((x) => String(x.label).replace(/ \(\d+\)$/, ""))], bare = [...(o.over?.acts || []).filter((a) => a.bare), ...o.loose].filter((a) => cards.includes(a.w));
+      const cards = [...(o.select?.cards || []).map((c) => c.name), ...(o.question?.options || []).filter((x) => x.cardId).map((x) => String(x.label).replace(/ \(\d+\)$/, ""))], bare = [...(o.over?.acts || []).filter((a) => a.bare), ...(o.over ? [] : o.loose)].filter((a) => cards.includes(a.w)).filter(() => !o.loose.some((b) => /their card on the table|name it/i.test(b.w)));
       if (bare.length > 1) await fault("cards to choose from, given as names", (o.question?.title || o.ask?.text || "").split("\n").filter(Boolean).pop()?.replace(/\d+/g, "#").slice(0, 120) || "", bare.map((b) => b.w).slice(0, 4).join(", "));
       const kind = `${o.over?.kind || "on the board"} ${o.question?.kind || ""}`.trim(), head = (o.question?.title || o.ask?.text?.split("\n").filter(Boolean).pop() || o.over?.title || "").replace(/["“].*?["”]|\d+/g, "#").slice(0, 60), key = `${kind}|${head}`;
       if (!seen.has(key)) { seen.set(key, 0); await wait(500); const f = `q${String(++shots).padStart(3, "0")}.jpg`; await s.shot(join(out, f)).catch(() => {}); appendFileSync(join(out, "questions.txt"), `${f}\t${key}\t${d.name}\n`); }
@@ -120,6 +121,7 @@ function player(s, d, rand, say, seen) {
     if (same > 30 && Date.now() - since > 25000) { await fault("the game stands still", `${o.over?.kind || ""} ${(o.question?.title || o.ask?.text || "").replace(/\d+/g, "#").slice(0, 110)}`, `ring: ${o.ring.says}`); return "end"; }
 
     // ---- what to do
+    if (o.over && same > 8 && same % 6 === 0) await s.wheel();
     if (o.over) {
       const t = o.over.title.slice(0, 30); over = over.title === t ? { title: t, n: over.n + 1 } : { title: t, n: 0 };
       const can = o.over.acts.filter((a) => a.p && !NEVER.test(a.w)), done = can.filter((a) => /^(done|ok|take|choose|confirm|cast|to hand|ready|yes|keep|seen it|that's all|continue)\b|chosen/i.test(a.w) && !/needed/.test(a.w)), back = can.filter((a) => /^(cancel|back|none|no\b|close|✕|×|not now|later)/i.test(a.w)), rest = can.filter((a) => !done.includes(a) && !back.includes(a));
@@ -141,6 +143,7 @@ function player(s, d, rand, say, seen) {
       if (at?.p) await s.tap(at.p, "a card of the hand"); else if (same > 8) await fault("cannot be touched", "a card of the hand, asked for"); return 260;
     }
     if (o.select) {
+      const spell = o.select.stack?.length && o.loose.filter((b) => o.stack.includes(b.w)); if (spell?.length) { await s.tap(any(spell).p, "that spell"); return 500; }
       const left = o.select.cards.filter((c) => !o.lit.includes(c.id)), named = o.loose.filter((b) => o.select.cards.some((c) => c.name === b.w) || /^(their card|opponent|player|phantom|you$|me$|a player|a creature|a permanent|confirm|done|ok)/i.test(b.w));
       if (o.ask?.okOn && (o.lit.length >= Math.max(1, o.select.min) || rand() < 0.15) && o.ring.next) { await s.tap(o.ring.next, `ring: ${o.ring.says}`); return 500; }
       if (left.length && rand() < 0.8) { const c = any(left), at = await s.js(`window.__robot.card(${c.id})`); if (at?.p) { await s.tap(at.p, `aim at ${c.name}`); return 450; } }
@@ -179,7 +182,7 @@ function player(s, d, rand, say, seen) {
       if (at?.covered && want.hand) await fault("cannot be touched", "a card of the hand that can be played");
       return 200;
     }
-    if (o.ring.next) { await s.tap(o.ring.next, `ring: ${o.ring.says}`); return 420; }
+    if (o.ring.next) { mana = null; await s.tap(o.ring.next, `ring: ${o.ring.says}`); return 420; }
     if (same > 12) await fault("the ring cannot be touched", o.ring.says);
     return 300;
   };
