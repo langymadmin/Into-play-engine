@@ -88,7 +88,9 @@ final class Rewind {
     }
 
     private final List<Entry> history = new ArrayList<>();
-    private Game forGame;
+    private volatile Game forGame;
+    /** How many moments there are, to be read without waiting for anybody: see {@link #available}. */
+    private volatile int held;
 
     /** Thrown out of a seat's wait for priority to go back (see playOn). */
     static final class Signal extends RuntimeException {
@@ -124,6 +126,7 @@ final class Rewind {
     synchronized void forget(final Game game) {
         if (game == forGame) {
             history.clear();
+            held = 0;
             forGame = null;
             cancelRequest();
         }
@@ -133,6 +136,7 @@ final class Rewind {
     synchronized void remember(final Game game) {
         if (game != forGame) {
             history.clear();
+            held = 0;
             forGame = game;
             pending = null;
         }
@@ -189,6 +193,7 @@ final class Rewind {
             for (int most = keep.getAsInt(); history.size() > most;) {
                 history.remove(0);
             }
+            held = history.size();
         } catch (RuntimeException e) {
             // Experimental in Forge; a snapshot that fails costs one moment,
             // never the game.
@@ -218,17 +223,21 @@ final class Rewind {
      * action like any other, to be taken back by itself. The moment before it
      * is the present one, and what came after is remembered as the next.
      */
-    synchronized void declared(final Game game, final String seat, final String what, final Runnable enact) {
+    void declared(final Game game, final String seat, final String what, final Runnable enact) {
         boolean mine = inPriority && seat.equals(waitingSeat);
         if (mine) {
             remember(game);
         }
+        // Not while holding this: it may ask the player something (a trigger's target),
+        // and everybody who sends a board would wait for that answer, the answer itself too.
         enact.run();
-        if (mine && game == forGame && !history.isEmpty()) {
-            Entry before = history.get(history.size() - 1);
-            remember(game);
-            if (history.get(history.size() - 1) != before) {
-                before.chose.put(seat, what);
+        synchronized (this) {
+            if (mine && game == forGame && !history.isEmpty()) {
+                Entry before = history.get(history.size() - 1);
+                remember(game);
+                if (history.get(history.size() - 1) != before) {
+                    before.chose.put(seat, what);
+                }
             }
         }
     }
@@ -288,9 +297,9 @@ final class Rewind {
         return did == null || did.isEmpty() ? e.label() : "before " + did + ", turn " + e.turn;
     }
 
-    /** How many moments can be gone back to. */
-    synchronized int available(final Game game) {
-        return game == forGame ? Math.max(0, history.size() - 1) : 0;
+    /** How many moments can be gone back to. Every board says it, from any thread: it waits for nobody. */
+    int available(final Game game) {
+        return game == forGame ? Math.max(0, held - 1) : 0;
     }
 
     /** The moments to go back to, newest first (not the present one). */
@@ -382,6 +391,7 @@ final class Rewind {
         while (history.size() > i + 1) {
             history.remove(history.size() - 1);
         }
+        held = history.size();
         target.chose.clear(); // chosen again from here
         return restore(game, target) ? (said != null ? said : "Back to " + target.label() + ".") : null;
     }
@@ -398,6 +408,7 @@ final class Rewind {
             return null;
         }
         Entry target = history.remove(history.size() - 1);
+        held = history.size();
         return restore(game, target) ? target.step : null;
     }
 

@@ -114,6 +114,9 @@ public class GameSnapshot {
             // Why is this here? This whole area seems wrong
             if (origCard.hasRemembered()) {
                 for (Object o : origCard.getRemembered()) {
+                    if (o == null) {
+                        continue; // something remembered that was gone when this was copied
+                    }
                     if (o instanceof GameObject) {
                         // Sometimes, a spell can "remember" a token card that's not in any zone
                         // (and thus wouldn't have been copied) - for example Swords to Plowshares
@@ -122,7 +125,10 @@ public class GameSnapshot {
                             continue;
                         }
                         // Fix this with something else
-                        c.addRemembered(find((GameObject) o));
+                        final GameObject there = find((GameObject) o);
+                        if (there != null) {
+                            c.addRemembered(there);
+                        }
                     } else {
                         System.err.println(c + " Remembered: " + o + "/" + o.getClass());
                         c.addRemembered(o);

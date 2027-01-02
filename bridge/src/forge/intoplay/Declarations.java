@@ -69,7 +69,7 @@ final class Declarations {
                 // declaration indistinguishable from one never sent.
                 System.out.println("declaration " + what + " failed: " + e);
                 e.printStackTrace(System.out);
-                gui.tell(List.of("The engine could not apply that (" + what + "): " + e.getMessage()));
+                gui.tell(List.of("The engine could not do that (" + what + "). Send a report from the menu, so that it can be put right."));
             }
         });
     }
@@ -463,6 +463,15 @@ final class Declarations {
         params.put(AbilityKey.Origin, "Battlefield");
         params.put(AbilityKey.Destination, "Graveyard");
         params.put(AbilityKey.Player, them != null ? them : me);
+        // "Whenever they cast a spell": one of theirs, of which nothing is known.
+        SpellAbility cast = blank.getFirstSpellAbility();
+        if (cast != null) {
+            cast.setActivatingPlayer(them != null ? them : me);
+            params.put(AbilityKey.SpellAbility, cast);
+        }
+        // "Whenever this attacks": the one it is written on.
+        params.put(AbilityKey.Attacker, trigger.getHostCard());
+        params.put(AbilityKey.Attackers, new forge.game.card.CardCollection(trigger.getHostCard()));
         try {
             java.lang.reflect.Method run = forge.game.trigger.TriggerHandler.class.getDeclaredMethod(
                     "runSingleTriggerInternal", forge.game.trigger.Trigger.class, java.util.Map.class, java.util.Map.class, Player.class);

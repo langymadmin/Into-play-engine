@@ -777,6 +777,9 @@ public class PhaseHandler implements IHasForgeLog {
 
         do {
             p = game.getNextPlayerAfter(p);
+            if (p == null || game.isGameOver()) { // given up meanwhile: whose turn it is would never come round
+                return;
+            }
             if (!combat.isPlayerAttacked(p) || declared.contains(p)) {
                 continue;
             }

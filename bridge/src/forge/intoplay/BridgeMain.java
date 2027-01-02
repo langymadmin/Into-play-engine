@@ -181,6 +181,26 @@ public final class BridgeMain {
                         return t.isOffTable(p.getName()) && hand.size() >= num ? theirs(hand, num) : super.chooseCardsToDiscardUnlessType(num, hand, types, sa);
                     }
 
+                    @Override
+                    public forge.game.card.CardCollectionView chooseCardsToDiscardToMaximumHandSize(final int n) {
+                        return t.isOffTable(p.getName()) && p.getCardsIn(ZoneType.Hand).size() >= n ? theirs(p.getCardsIn(ZoneType.Hand), n)
+                                : super.chooseCardsToDiscardToMaximumHandSize(n);
+                    }
+
+                    // Their library is on the table too: they look through it there.
+                    @Override
+                    public forge.game.card.Card chooseSingleCardForZoneChange(final ZoneType destination, final List<ZoneType> origin,
+                            final forge.game.spellability.SpellAbility sa, final forge.game.card.CardCollection fetchList,
+                            final forge.game.player.DelayedReveal reveal, final String prompt, final boolean optional, final Player decider) {
+                        if (t.isOffTable(p.getName()) && origin.contains(ZoneType.Library) && fetchList.size() > 1 && allAlike(fetchList)) {
+                            if (getGui() instanceof BridgeGui g) {
+                                g.tell(List.of(p.getName() + " searches their library."));
+                            }
+                            return fetchList.get(0);
+                        }
+                        return super.chooseSingleCardForZoneChange(destination, origin, sa, fetchList, reveal, prompt, optional, decider);
+                    }
+
                     private forge.game.card.CardCollectionView theirs(final forge.game.card.CardCollectionView hand, final int n) {
                         if (n > 0 && getGui() instanceof BridgeGui g) {
                             g.tell(List.of(p.getName() + " discards " + (n == 1 ? "a card." : n + " cards.")));
@@ -197,7 +217,8 @@ public final class BridgeMain {
                     @Override
                     public forge.game.card.CardCollectionView orderMoveToZoneList(final forge.game.card.CardCollectionView cards,
                             final ZoneType destination, final forge.game.spellability.SpellAbility source) {
-                        return destination == ZoneType.Exile || destination == ZoneType.Battlefield ? cards : super.orderMoveToZoneList(cards, destination, source);
+                        return destination == ZoneType.Exile || destination == ZoneType.Battlefield
+                                || destination == ZoneType.Library && cards.size() > 24 ? cards : super.orderMoveToZoneList(cards, destination, source);
                     }
 
                     // Two piles: whoever separates, it is one panel on the

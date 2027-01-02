@@ -3,7 +3,7 @@
 // given as names, things under other things, mana that is not counted, a wrong picture.
 //
 //   node sim.mjs --port 8171 --decks decks.json --mode paper|versus --out dir
-//        [--pick 0,1,2] [--games 40] [--par 3] [--minutes 4] [--turns 14] [--seed 1]
+//        [--opponents 3] [--pick 0,1,2] [--games 40] [--par 3] [--minutes 4] [--turns 14] [--seed 1]
 //
 // The engine on that port must serve an app built with VITE_ROBOT=1. Paper: the robot plays the
 // deck and also says what the cardboard opponent does ("Effect"). Versus: two screens, two decks.
@@ -16,6 +16,7 @@ import { join } from "node:path";
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1]; };
 const port = +arg("port", 8171), mode = arg("mode", "paper"), out = arg("out", "out"), par = +arg("par", 3), minutes = +arg("minutes", 4), turns = +arg("turns", 14), W = +arg("w", 412), H = +arg("h", 915);
 const all = JSON.parse(readFileSync(arg("decks", "decks.json"))), pick = arg("pick") ? arg("pick").split(",").map(Number) : all.map((_, i) => i), games = Math.min(+arg("games", 999), mode === "paper" ? pick.length : Math.floor(pick.length / 2) || 1);
+const others = ["Left", "Across", "Right"].slice(0, +arg("opponents", 0)); // paper cards: a table of Commander
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), eyes = readFileSync(new URL("./eyes.js", import.meta.url), "utf8"), cardsDir = join(out, "..", "cards");
 mkdirSync(out, { recursive: true }); mkdirSync(cardsDir, { recursive: true });
 const rng = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -128,13 +129,14 @@ function player(s, d, rand, say, seen) {
       // A name to type (Petrified Hamlet, Cavern of Souls): one that is sure to be there.
       if (o.over.field?.p && !o.over.field.v && same < 20 && !/search library/i.test(o.over.title)) { await s.tap(o.over.field.p, "the name field"); await s.type(/land/i.test(o.question?.title || "") ? "Swamp" : /type/i.test(o.question?.title || "") ? "Human" : "Opt"); return 900; }
       // A card being read: a tap beside it puts it away.
-      if (o.over.acts.some((a) => /^rotate for/i.test(a.w))) { await s.tap([W / 2, H - 12], "put the card away"); return 500; }
+      if (o.over.acts.some((a) => /^rotate for/i.test(a.w))) { await s.tap(W > H ? [12, H / 2] : [W / 2, H - 12], "put the card away"); return 500; }
       if (/'s life$|^your life/i.test(o.over.title)) { await s.tap([W / 2, H * 0.45], "close the life buttons"); return 400; }
       if (/^(their|your) (lands|graveyard|exile|library|command)/i.test(o.over.title)) { const x = o.over.acts.find((a) => /^(close|✕|×)/i.test(a.w) && a.p); await s.tap(x?.p || [W / 2, H - 12], "close the pile"); return 400; }
       if (!can.length) { if (same > 6) { const nowhere = o.over.acts.filter((a) => !a.p).map((a) => a.w).slice(0, 3); if (o.over.acts.length) await fault("a question whose answers cannot be touched", `${o.over.kind} ${t}`, nowhere.join(", ")); } return "wait"; }
       const r = rand(), a = done.length && r < 0.4 + over.n * 0.08 ? any(done) : rest.length && (r < 0.93 || !back.length) && over.n < 24 ? any(rest) : any(back.length ? back : can);
       await s.tap(a.p, `[${t}] ${a.w}`); return 260;
     }
+    const show = o.loose.find((b) => /^show my hand here$/i.test(b.w)); if (show) { await s.tap(show.p, show.w); return 900; }
     if (o.pad) { await s.tap([W / 2, H * 0.4], "close the life buttons"); return 400; }
     const button = (w) => w && o.loose.find((b) => b.w === w);
     if (o.pick && o.select === null ? true : o.pick) {
@@ -202,7 +204,7 @@ async function game(n) {
   const ss = []; let end = "time", t = Date.now(), moved = 0;
   try {
     for (const i of ds.keys()) ss.push(await screen(ds.length > 1 ? "AB"[i] : "A", put));
-    await sit(ss[0], ds[0], mode === "paper" ? { versus: false } : { versus: true, playerName: `Ann${n}`, open: false });
+    await sit(ss[0], ds[0], mode === "paper" ? { versus: false, ...(others.length ? { opponents: others, duel: false } : null) } : { versus: true, playerName: `Ann${n}`, open: false });
     if (ss[1]) {
       let room; for (let i = 0; i < 40 && !room?.code; i++) { await wait(400); room = (await ss[0].look().catch(() => null))?.room; }
       if (!room?.code) throw new Error("no room");
@@ -215,7 +217,7 @@ async function game(n) {
     await Promise.race(robots.map(async (step) => { while (Date.now() - t < minutes * 60000) { const r = await step(); if (r === "end") { end = "over"; return; } if (r === "idle") { end = "nobody is asked"; await say(ss[0], "nobody is asked anything", mode, ""); return; } if (r !== "wait") moved++; await wait(r === "wait" ? 350 : r); } }));
   } catch (e) { end = `failed: ${e.message}`; }
   const o = ss[0] && await ss[0].look().catch(() => null);
-  dead = /^failed/.test(end) ? dead + 1 : 0;
+  dead = /^failed/.test(end) || !moved ? dead + 1 : 0;
   summary.push(`${names}: ${end}, turn ${o?.turn ?? "?"}, ${moved} taps, ${Math.round((Date.now() - t) / 1000)} s`);
   writeFileSync(join(out, `game${String(n).padStart(2, "0")}.log`), `${names}\n${end}\n${log.join("\n")}\n`);
   // Given up, so that the engine can let go of the table.

@@ -1,0 +1,11 @@
+# A trigger of ours that asks for a target, set off by their cardboard ("Fire a trigger").
+humanlife=20
+humanhand=Swamp
+humanbattlefield=Swamp;Swamp;Blood Artist;Memnite
+humanlibrary=Swamp;Swamp;Swamp;Swamp
+ailife=20
+ailibrary=Swamp;Swamp;Swamp;Swamp
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true
