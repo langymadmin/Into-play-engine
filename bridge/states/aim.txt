@@ -1,0 +1,11 @@
+# Removal while only one's own creature is in play: against paper cards theirs must still be offered.
+humanlife=20
+humanhand=Forked Bolt;Torch the Tower
+humanbattlefield=Swamp;Swamp;Swamp;Mountain;Mountain;Ornithopter;Memnite
+humanlibrary=Swamp;Swamp;Swamp;Swamp
+ailife=20
+ailibrary=Swamp;Swamp;Swamp;Swamp
+turn=5
+activeplayer=human
+activephase=MAIN1
+removesummoningsickness=true

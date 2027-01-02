@@ -164,6 +164,14 @@ public final class BridgeMain {
                         return super.chooseStartingPlayer(isFirstGame && (first == null || !first.startsWith("asks:")));
                     }
 
+                    // In which order cards go to exile, or come into play together, is asked
+                    // of nobody at a table: fifteen cards to put in order, for nothing.
+                    @Override
+                    public forge.game.card.CardCollectionView orderMoveToZoneList(final forge.game.card.CardCollectionView cards,
+                            final ZoneType destination, final forge.game.spellability.SpellAbility source) {
+                        return destination == ZoneType.Exile || destination == ZoneType.Battlefield ? cards : super.orderMoveToZoneList(cards, destination, source);
+                    }
+
                     // Two piles: whoever separates, it is one panel on the
                     // tablet (PilesSheet), not Forge's list of names. When the
                     // separator is the off-table seat, the person across the

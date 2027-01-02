@@ -1080,8 +1080,8 @@ public class BridgeGui extends AbstractGuiGame {
      * never heard of it.
      */
     @Override
-    public void setSelection(final Selection next) {
-        final Selection prev = getSelection();
+    public void setSelection(final Selection said) {
+        final Selection prev = getSelection(), next = named(said);
         super.setSelection(next);
 
         // The cards Forge would light up on its own desktop: castable spells,
@@ -1102,6 +1102,10 @@ public class BridgeGui extends AbstractGuiGame {
         boolean is = asks(next);
         if (is && (!prev.cards().equals(next.cards()) || !prev.targets().equals(next.targets())
                 || prev.min() != next.min() || prev.max() != next.max())) {
+            // What has only just entered, or been drawn, is on the screen before it is asked about.
+            if (!next.cards().isEmpty()) {
+                sendBoard();
+            }
             JsonObject o = msg("targeting");
             o.addProperty("min", next.min());
             o.addProperty("max", next.max());
@@ -1132,6 +1136,19 @@ public class BridgeGui extends AbstractGuiGame {
 
         highlight(prev, next, false);
         highlight(next, prev, true);
+    }
+
+    /**
+     * Some choices mark nothing that may be picked (which card to take a counter from):
+     * only that something can be done with it. To the player it is the same question.
+     */
+    private Selection named(final Selection s) {
+        if (asks(s) || s.actionable().isEmpty() || asked() == null
+                || !(controllerFor(asked().getName()) instanceof forge.player.PlayerControllerHuman h)
+                || !(h.getInputQueue().getInput() instanceof forge.gamemodes.match.input.InputSelectManyBase)) {
+            return s;
+        }
+        return new Selection(new ArrayList<>(s.actionable()), 1, 1, List.of(), new ArrayList<>(s.chosen()), new ArrayList<>(s.actionable()));
     }
 
     private static boolean asks(final Selection s) {
@@ -1595,8 +1612,8 @@ public class BridgeGui extends AbstractGuiGame {
      * point.
      */
     private JsonArray ask(final JsonObject body) {
-        if (retired) {
-            return new JsonArray(); // a game being thrown away asks nobody
+        if (retired || conceding) {
+            return new JsonArray(); // a game being thrown away, or given up, asks nobody
         }
         final int id = nextAskId.getAndIncrement();
         body.addProperty("id", id);
@@ -1645,8 +1662,27 @@ public class BridgeGui extends AbstractGuiGame {
      */
     public void retire() {
         retired = true;
+        letGo();
+    }
+
+    private void letGo() {
         for (SynchronousQueue<JsonArray> q : pending.values()) {
             q.offer(new JsonArray());
+        }
+    }
+
+    /** While somebody gives up: see {@link #conceding(boolean)}. */
+    private volatile boolean conceding;
+
+    /**
+     * Giving up waits for whatever the game is in the middle of telling. When that
+     * was itself waiting for an answer here ("did they block?"), both waited for
+     * good, and with them everybody who wanted a table. So nothing is asked meanwhile.
+     */
+    void conceding(final boolean on) {
+        conceding = on;
+        if (on) {
+            letGo();
         }
     }
 

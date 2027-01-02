@@ -465,9 +465,9 @@ final class Declarations {
         params.put(AbilityKey.Player, them != null ? them : me);
         try {
             java.lang.reflect.Method run = forge.game.trigger.TriggerHandler.class.getDeclaredMethod(
-                    "runSingleTriggerInternal", forge.game.trigger.Trigger.class, java.util.Map.class, Player.class);
+                    "runSingleTriggerInternal", forge.game.trigger.Trigger.class, java.util.Map.class, java.util.Map.class, Player.class);
             run.setAccessible(true);
-            run.invoke(game.getTriggerHandler(), trigger, params, me);
+            run.invoke(game.getTriggerHandler(), trigger, params, trigger.buildTriggeringObjects(params), me);
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw new RuntimeException(e.getCause());
         } catch (ReflectiveOperationException e) {

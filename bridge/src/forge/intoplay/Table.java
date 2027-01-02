@@ -536,7 +536,7 @@ final class Table {
     /** A game under way, or two players choosing decks for one. */
     boolean inUse() {
         forge.game.Game g = game;
-        return regroup != null || versusHost != null || (started.get() && g != null && !g.isGameOver());
+        return regroup != null || versusHost != null || (started.get() && g != null && g.getAge() != forge.game.GameStage.GameOver); // not isGameOver(): that waits for the game
     }
 
     /** Is this one of the two players' seats, with a game or the next one still to come back to? */
@@ -834,7 +834,7 @@ final class Table {
         for (BridgeGui g : guis) {
             g.retire();
         }
-        if (running != null && !running.isGameOver()) {
+        if (running != null && running.getAge() != forge.game.GameStage.GameOver) {
             input.execute(() -> {
                 for (forge.game.player.Player p : running.getPlayers()) {
                     for (BridgeGui g : guis) {
@@ -1534,7 +1534,16 @@ final class Table {
                     g.pressed();
                     break;
                 case "concede":
-                    if (c != null) c.concede();
+                    if (c != null) {
+                        java.util.List<BridgeGui> all = new java.util.ArrayList<>(seatGuis.values());
+                        all.add(g);
+                        all.forEach(x -> x.conceding(true));
+                        try {
+                            c.concede();
+                        } finally {
+                            all.forEach(x -> x.conceding(false));
+                        }
+                    }
                     break;
                 case "choose": {
                     int id = in.has("id") ? in.get("id").getAsInt() : -1;
