@@ -34,6 +34,18 @@ final class AppFiles extends SimpleChannelInboundHandler<FullHttpRequest> {
 
     static volatile Path dir;
 
+    /** What tells a page that an engine serves it. On this very computer also where the
+     *  others find it: a code to scan must not say "localhost". */
+    private static String hello(FullHttpRequest req) {
+        com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+        o.addProperty("engine", true);
+        String host = req.headers().get(HttpHeaderNames.HOST, "");
+        if (host.startsWith("localhost") || host.startsWith("127.")) {
+            o.add("addresses", BridgeGui.lanAddresses());
+        }
+        return o.toString();
+    }
+
     private static final Map<String, String> TYPES = Map.ofEntries(
             Map.entry("html", "text/html; charset=utf-8"),
             Map.entry("js", "text/javascript; charset=utf-8"),
@@ -108,7 +120,7 @@ final class AppFiles extends SimpleChannelInboundHandler<FullHttpRequest> {
         }
         if (res == null && "/engine.json".equals(uri)) {
             res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK,
-                    Unpooled.copiedBuffer("{\"engine\":true}", java.nio.charset.StandardCharsets.UTF_8));
+                    Unpooled.copiedBuffer(hello(req), java.nio.charset.StandardCharsets.UTF_8));
             res.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json");
             res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-cache");
             root = null;
